@@ -6,19 +6,15 @@ export async function checkBackendHealth() {
     return apiRequest(API_CONFIG.ENDPOINTS.HEALTH);
 }
 
-export async function analyzeText(text) {
-    if (typeof text !== "string" || !text.trim()) {
-        throw new Error("Invalid analysis input.");
-    }
-
+export async function analyzeScreenshot(screenshot, signal) {
+    signal.throwIfAborted();
     const response = await apiRequest(
         API_CONFIG.ENDPOINTS.ANALYZE,
         {
             method: "POST",
 
-            body: JSON.stringify({
-                text
-            })
+            body: JSON.stringify({ screenshot }),
+            signal
         }
     );
 
