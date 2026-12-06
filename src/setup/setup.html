@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0"
+    >
+
+    <title>Snapzivex Setup</title>
+
+    <link rel="stylesheet" href="../styles/theme.css">
+    <link rel="stylesheet" href="../styles/glass.css">
+    <link rel="stylesheet" href="./setup.css">
+</head>
+
+<body>
+    <main class="setup-container glass-surface">
+
+        <img
+            class="setup-logo"
+            src="../../assets/icons/logo.svg"
+            alt="Snapzivex logo"
+        >
+
+        <h1>Welcome to Snapzivex</h1>
+
+        <p class="tagline">
+            One click. Multiple minds.
+        </p>
+
+        <section class="privacy-information">
+            <p>
+                Snapzivex captures your visible browser
+                tab when you click its extension icon.
+            </p>
+
+            <p>
+                Screenshots may be transmitted to
+                configured external AI providers
+                for analysis.
+            </p>
+
+            <p>
+                Only share content you have permission
+                to share. Avoid sensitive information.
+            </p>
+        </section>
+
+        <button id="allow-button">
+            Allow and continue
+        </button>
+
+        <button id="decline-button">
+            Not now
+        </button>
+
+        <button id="revoke-button">
+            Revoke permission
+        </button>
+
+        <p id="setup-status" role="status"></p>
+
+    </main>
+
+    <script type="module" src="./setup.js"></script>
+</body>
+</html>
