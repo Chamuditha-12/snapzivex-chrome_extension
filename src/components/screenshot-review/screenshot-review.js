@@ -14,13 +14,14 @@ export function createScreenshotReview(
     const preview = document.createElement("img");
 
     preview.className = "screenshot-preview";
+    preview.decoding = "async";
     preview.src = screenshot;
     preview.alt = "Screenshot selected for analysis";
 
     const description = document.createElement("p");
 
     description.textContent =
-        "Confirm that this screenshot is safe to share with Claude and DeepSeek.";
+        "In live mode, this screenshot may be sent to Claude and DeepSeek models that support images. Cancel if you see personal or confidential information.";
 
     const confirm = document.createElement("button");
 
