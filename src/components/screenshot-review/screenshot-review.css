@@ -1,0 +1,47 @@
+.screenshot-review {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px;
+    border-radius: 16px;
+}
+
+.screenshot-review h2 {
+    margin: 0;
+    font-size: 16px;
+}
+
+.screenshot-preview {
+    display: block;
+    width: 100%;
+    max-height: 180px;
+    object-fit: contain;
+    border-radius: 10px;
+}
+
+.screenshot-review p {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.review-confirm,
+.review-cancel {
+    min-height: 42px;
+    padding: 10px;
+    border-radius: 10px;
+    font: inherit;
+    cursor: pointer;
+}
+
+.review-confirm {
+    border: none;
+    background: #6366f1;
+    color: #ffffff;
+}
+
+.review-cancel {
+    border: 1px solid currentColor;
+    background: transparent;
+    color: inherit;
+}
