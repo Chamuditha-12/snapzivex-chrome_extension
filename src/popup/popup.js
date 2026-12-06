@@ -71,13 +71,34 @@ function updateGlobalStatus(results) {
         "analysis-status"
     );
 
+    const indicator = document.querySelector(
+        ".status-indicator"
+    );
+
     if (!status) {
         return;
     }
 
-    status.textContent = results.length > 0
-        ? "Analysis complete"
-        : "No analysis results";
+    const successful = results.filter(
+        (result) => result.state === "success"
+    ).length;
+
+    if (results.length === 0) {
+        status.textContent = "No analysis results";
+        indicator?.setAttribute("data-state", "idle");
+
+    } else if (successful === results.length) {
+        status.textContent = "Analysis complete";
+        indicator?.setAttribute("data-state", "success");
+
+    } else if (successful === 0) {
+        status.textContent = "Analysis failed";
+        indicator?.setAttribute("data-state", "error");
+
+    } else {
+        status.textContent = "Analysis partially complete";
+        indicator?.setAttribute("data-state", "warning");
+    }
 }
 
 async function initializePopup() {

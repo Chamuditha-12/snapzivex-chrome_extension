@@ -62,3 +62,23 @@ body {
 
     gap: var(--spacing-sm);
 }
+
+.status-indicator[data-state="idle"] {
+    background: var(--color-text-secondary);
+    box-shadow: none;
+}
+
+.status-indicator[data-state="success"] {
+    background: var(--color-success);
+    box-shadow: 0 0 8px var(--color-success);
+}
+
+.status-indicator[data-state="error"] {
+    background: var(--color-error);
+    box-shadow: 0 0 8px var(--color-error);
+}
+
+.status-indicator[data-state="warning"] {
+    background: var(--color-warning);
+    box-shadow: 0 0 8px var(--color-warning);
+}
