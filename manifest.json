@@ -1,0 +1,10 @@
+{
+    "manifest_version": 3,
+    "name": "Snapzivex",
+    "version": "0.1.0",
+    "description": "One click. Multiple minds.",
+    "action": {
+        "default_title": "Snapzivex",
+        "default_popup": "src/popup/popup.html"
+    }
+}
