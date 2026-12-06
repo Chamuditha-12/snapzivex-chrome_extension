@@ -1,23 +1,16 @@
-import {
-    APP_CONFIG
-} from "../config/app-config.js";
+import { APP_CONFIG } from "../config/app-config.js";
 
-export async function saveResults(results) {
-    await chrome.storage.session.set({
-        [APP_CONFIG.RESULTS_STORAGE_KEY]: results
-    });
+export const TAKE_RESULTS = "takeAnalysisResults";
+
+export function getResultsPath(id, tab = false) {
+    const params = new URLSearchParams({ results: id });
+    if (tab) {
+        params.set("view", "tab");
+    }
+    return APP_CONFIG.POPUP_PATH + "?" + params;
 }
 
-export async function getResults() {
-    const data = await chrome.storage.session.get(
-        APP_CONFIG.RESULTS_STORAGE_KEY
-    );
-
-    return data[APP_CONFIG.RESULTS_STORAGE_KEY] ?? [];
-}
-
-export async function clearResults() {
-    await chrome.storage.session.remove(
-        APP_CONFIG.RESULTS_STORAGE_KEY
-    );
+export async function getResults(id) {
+    const response = await chrome.runtime.sendMessage({ action: TAKE_RESULTS, id }).catch(() => null);
+    return response?.results ?? [];
 }
