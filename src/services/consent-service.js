@@ -8,6 +8,10 @@ export async function hasSharingConsent() {
     const consent =
         data[PRIVACY_CONFIG.CONSENT_STORAGE_KEY];
 
+    return isCurrentConsent(consent);
+}
+
+export function isCurrentConsent(consent) {
     return (
         consent?.approved === true &&
         consent?.version === PRIVACY_CONFIG.CONSENT_VERSION
