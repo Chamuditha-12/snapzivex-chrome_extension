@@ -7,6 +7,7 @@ import {
 } from "./config/env.js";
 
 import analysisRoutes from "./routes/analysis-routes.js";
+import { requireAuthentication } from "./middleware/auth-middleware.js";
 
 const app = express();
 
@@ -14,16 +15,12 @@ app.disable("x-powered-by");
 
 app.use(helmet());
 
-app.use(express.json({
-    limit: "32kb"
-}));
-
 app.use(rateLimit({
     windowMs: 60 * 1000,
     limit: 10
 }));
 
-app.get("/health", (request, response) => {
+app.get("/health", requireAuthentication, (request, response) => {
     response.json({
         success: true,
         service: "Snapzivex API",
@@ -33,8 +30,8 @@ app.get("/health", (request, response) => {
 
 app.use("/api", analysisRoutes);
 
-app.listen(ENV.PORT, ENV.HOST, () => {
+export const server = app.listen(ENV.PORT, ENV.HOST, () => {
     console.log(
-        `Snapzivex API running at http://${ENV.HOST}:${ENV.PORT}`
+        `Snapzivex API running at http://${ENV.HOST}:${server.address().port}`
     );
 });
