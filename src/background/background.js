@@ -1,6 +1,10 @@
 import {
-    APP_CONFIG
-} from "../config/app-config.js";
+    AI_MODELS
+} from "../config/ai-models.js";
+
+import {
+    RESPONSE_STATES
+} from "../config/response-states.js";
 
 import {
     saveResults,
@@ -8,48 +12,18 @@ import {
 } from "../services/result-service.js";
 
 import {
-    RESPONSE_STATES
-} from "../config/response-states.js";
+    hasSharingConsent
+} from "../services/consent-service.js";
+
+import {
+    runAnalysis
+} from "../services/analysis-service.js";
+
+import {
+    openResultsPopup
+} from "../services/popup-service.js";
 
 let isProcessing = false;
-
-async function simulateAnalysis() {
-    await new Promise((resolve) => {
-        setTimeout(
-            resolve,
-            APP_CONFIG.MOCK_PROCESSING_DELAY
-        );
-    });
-
-    return [
-        {
-            modelId: "chatgpt",
-            state: RESPONSE_STATES.SUCCESS,
-            message: "Sample visual analysis completed."
-        },
-        {
-            modelId: "deepseek",
-            state: RESPONSE_STATES.SUCCESS,
-            message: "Sample response generated successfully."
-        }
-    ];
-}
-
-async function openResultsPopup(windowId) {
-    await chrome.action.setPopup({
-        popup: APP_CONFIG.POPUP_PATH
-    });
-
-    try {
-        await chrome.action.openPopup({
-            windowId
-        });
-    } finally {
-        await chrome.action.setPopup({
-            popup: ""
-        });
-    }
-}
 
 async function handleExtensionClick(tab) {
     if (isProcessing) {
@@ -59,9 +33,18 @@ async function handleExtensionClick(tab) {
     isProcessing = true;
 
     try {
+        const authorized = await hasSharingConsent();
+
+        if (!authorized) {
+            await chrome.runtime.openOptionsPage();
+            return;
+        }
+
         await clearResults();
 
-        const results = await simulateAnalysis();
+        const results = await runAnalysis(
+            tab.windowId
+        );
 
         await saveResults(results);
 
@@ -69,9 +52,25 @@ async function handleExtensionClick(tab) {
 
     } catch (error) {
         console.error(
-            "Snapzivex processing failed:",
+            "Snapzivex analysis failed:",
             error
         );
+
+        const errorResults = AI_MODELS.map(
+            (model) => ({
+                modelId: model.id,
+                state: RESPONSE_STATES.ERROR,
+                message: "Unable to complete analysis."
+            })
+        );
+
+        await saveResults(errorResults);
+
+        try {
+            await openResultsPopup(tab.windowId);
+        } catch (popupError) {
+            console.error(popupError);
+        }
 
     } finally {
         isProcessing = false;
