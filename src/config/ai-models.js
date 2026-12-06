@@ -1,9 +1,9 @@
 export const AI_MODELS = [
     {
-        id: "chatgpt",
-        name: "ChatGPT",
-        initials: "G",
-        color: "#34D399"
+        id: "claude",
+        name: "Claude",
+        initials: "C",
+        color: "#D97757"
     },
     {
         id: "deepseek",
@@ -11,4 +11,5 @@ export const AI_MODELS = [
         initials: "D",
         color: "#818CF8"
     }
+
 ];
