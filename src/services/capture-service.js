@@ -17,15 +17,13 @@ export async function captureVisibleTab(windowId) {
                 }
             );
 
-        if (!screenshot) {
-            throw new Error("Screenshot is empty.");
+        if (!screenshot || screenshot.length > CAPTURE_CONFIG.MAX_DATA_URL_LENGTH) {
+            throw new Error("Screenshot is empty or too large.");
         }
 
         return screenshot;
 
-    } catch (error) {
-        throw new Error(
-            `Screenshot capture failed: ${error.message}`
-        );
+    } catch {
+        throw new Error("Screenshot capture failed.");
     }
 }
