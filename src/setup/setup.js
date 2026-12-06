@@ -4,6 +4,10 @@ import {
 } from "../services/consent-service.js";
 
 import {
+    initializeAuthSettings
+} from "./auth-settings.js";
+
+import {
     initializeTheme
 } from "../services/theme-service.js";
 
@@ -36,3 +40,5 @@ document.getElementById("revoke-button")
         status.textContent =
             "Screenshot sharing permission revoked.";
     });
+
+initializeAuthSettings();    
