@@ -1,0 +1,70 @@
+.ai-card {
+    display: flex;
+    flex-direction: column;
+
+    gap: var(--spacing-sm);
+    padding: var(--spacing-md);
+
+    min-width: 0;
+}
+
+.ai-card-header {
+    display: flex;
+    align-items: center;
+
+    gap: var(--spacing-sm);
+}
+
+.ai-model-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    width: 26px;
+    height: 26px;
+
+    flex-shrink: 0;
+
+    color: var(--model-color);
+
+    background: color-mix(
+        in srgb,
+        var(--model-color) 12%,
+        transparent
+    );
+
+    border: 1px solid color-mix(
+        in srgb,
+        var(--model-color) 20%,
+        transparent
+    );
+
+    border-radius: var(--radius-sm);
+
+    font-size: var(--font-size-body);
+    font-weight: 700;
+}
+
+.ai-model-name {
+    flex: 1;
+
+    font-size: var(--font-size-body);
+    font-weight: 600;
+
+    color: var(--color-text-primary);
+}
+
+.ai-model-status {
+    font-size: var(--font-size-small);
+    color: var(--color-text-secondary);
+}
+
+.ai-model-response {
+    color: var(--color-text-secondary);
+
+    font-size: var(--font-size-small);
+    line-height: 1.5;
+
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
