@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { ENV } from "../config/env.js";
 
 export function requireAuthentication(req, res, next) {
+    res.set("Cache-Control", "no-store");
     const expected = Buffer.from(
         ENV.BACKEND_ACCESS_TOKEN || ""
     );
