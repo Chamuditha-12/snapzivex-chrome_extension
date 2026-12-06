@@ -77,3 +77,38 @@ button:focus-visible {
     font-size: var(--font-size-small);
     color: var(--color-text-secondary);
 }
+
+.auth-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 20px;
+    margin-top: 20px;
+    border-radius: 16px;
+}
+
+.auth-settings input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 12px;
+    border: 1px solid currentColor;
+    border-radius: 10px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+}
+
+.auth-settings button {
+    min-height: 42px;
+    cursor: pointer;
+}
+
+.auth-settings button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+#backend-status {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
