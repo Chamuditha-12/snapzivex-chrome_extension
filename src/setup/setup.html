@@ -35,8 +35,8 @@
     <h2>Screenshot privacy</h2>
 
     <p>
-        Snapzivex captures your visible browser tab
-        when you request an analysis.
+        Clicking the Snapzivex icon captures the visible tab on an approved test page.
+        In live mode that click sends the screenshot through your local backend for analysis.
     </p>
 
     <p>
@@ -50,9 +50,9 @@
     </ul>
 
     <p>
-        Review screenshots before sharing them.
-        Avoid passwords, personal information and
-        confidential content.
+        Approve only test pages containing material you have permission to share.
+        Check the visible page before clicking. Keep passwords, personal information
+        and confidential content off approved pages.
     </p>
 
     <p>
@@ -66,8 +66,21 @@
 
 </section>
 
+        <label for="approved-test-pages">Approved test page URLs</label>
+        <textarea
+            id="approved-test-pages"
+            rows="3"
+            spellcheck="false"
+            autocomplete="off"
+            aria-describedby="test-pages-help"
+        ></textarea>
+        <p id="test-pages-help">
+            Enter one exact URL per line. Use HTTPS or a local test server.
+            Add each approved path separately. URLs with queries or fragments are ineligible.
+        </p>
+
         <button id="allow-button">
-            Allow and continue
+            Approve pages and allow sharing
         </button>
 
         <button id="decline-button">
