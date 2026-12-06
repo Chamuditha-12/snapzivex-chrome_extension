@@ -1,26 +1,26 @@
 import express from "express";
-import dotenv from "dotenv";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 
-dotenv.config();
+import {
+    ENV
+} from "./config/env.js";
+
+import analysisRoutes from "./routes/analysis-routes.js";
 
 const app = express();
-
-const PORT = Number(process.env.PORT || 3000);
-const HOST = process.env.HOST || "127.0.0.1";
 
 app.disable("x-powered-by");
 
 app.use(helmet());
 
 app.use(express.json({
-    limit: "10mb"
+    limit: "32kb"
 }));
 
 app.use(rateLimit({
     windowMs: 60 * 1000,
-    limit: 20
+    limit: 10
 }));
 
 app.get("/health", (request, response) => {
@@ -31,8 +31,10 @@ app.get("/health", (request, response) => {
     });
 });
 
-app.listen(PORT, HOST, () => {
+app.use("/api", analysisRoutes);
+
+app.listen(ENV.PORT, ENV.HOST, () => {
     console.log(
-        `Snapzivex API running at http://${HOST}:${PORT}`
+        `Snapzivex API running at http://${ENV.HOST}:${ENV.PORT}`
     );
 });
