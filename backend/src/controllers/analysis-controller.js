@@ -1,35 +1,49 @@
-import {
-    analyzeText
-} from "../services/ai-service.js";
+import { SCREENSHOT_PROMPT } from "../config/analysis-config.js";
+import { ENV } from "../config/env.js";
+import { analyzeInput } from "../services/ai-service.js";
+import { parseScreenshot } from "../services/screenshot-input.js";
 
 export async function analyze(request, response) {
-    const { text } = request.body ?? {};
+    const { text, screenshot } = request.body ?? {};
+    const image = screenshot === undefined ? null : parseScreenshot(screenshot);
+    const valid = screenshot === undefined
+        ? typeof text === "string" && text.trim() && text.length <= 4000
+        : Boolean(image) && text === undefined;
 
-    if (
-        typeof text !== "string" ||
-        !text.trim() ||
-        text.length > 4000
-    ) {
+    if (!valid) {
         return response.status(400).json({
             success: false,
             message: "Invalid analysis input."
         });
     }
 
-    try {
-        const results = await analyzeText(text);
+    const client = new AbortController();
+    const signal = AbortSignal.any([client.signal, AbortSignal.timeout(ENV.REQUEST_TIMEOUT)]);
+    const abortProviderCalls = () => {
+        if (!response.writableEnded) {
+            client.abort();
+        }
+    };
+    response.once("close", abortProviderCalls);
 
+    try {
+        const results = await analyzeInput(image ? SCREENSHOT_PROMPT : text, image, signal);
+        if (response.destroyed) {
+            return;
+        }
         return response.json({
-            success: results.some(
-                result => result.state === "success"
-            ),
+            success: results.some(result => result.state === "success"),
             results
         });
-
-    } catch (error) {
+    } catch {
+        if (response.destroyed) {
+            return;
+        }
         return response.status(500).json({
             success: false,
             message: "Analysis failed."
         });
+    } finally {
+        response.off("close", abortProviderCalls);
     }
 }
