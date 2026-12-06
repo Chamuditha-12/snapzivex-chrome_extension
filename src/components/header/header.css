@@ -1,0 +1,40 @@
+.popup-header {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+
+    padding: var(--spacing-xs);
+}
+
+.brand-logo {
+    width: 36px;
+    height: 36px;
+
+    flex-shrink: 0;
+
+    border-radius: var(--radius-md);
+
+    box-shadow: var(--glass-shadow);
+}
+
+.brand-content {
+    display: flex;
+    flex-direction: column;
+
+    gap: 2px;
+    min-width: 0;
+}
+
+.brand-title {
+    color: var(--color-text-primary);
+
+    font-size: var(--font-size-title);
+    font-weight: 700;
+    letter-spacing: -0.6px;
+}
+
+.brand-tagline {
+    color: var(--color-text-secondary);
+
+    font-size: var(--font-size-small);
+}
