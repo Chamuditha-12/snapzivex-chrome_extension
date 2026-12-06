@@ -6,7 +6,5 @@ export const PRIVACY_CONFIG = Object.freeze({
     PROVIDERS: Object.freeze([
         "Claude (Anthropic)",
         "DeepSeek"
-    ]),
-
-    REQUIRE_SCREENSHOT_REVIEW: true
+    ])
 });
