@@ -47,3 +47,17 @@ captures/
 # Testing outputs
 test-results/
 playwright-report/
+
+# Backend dependencies
+node_modules/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# Temporary files
+tmp/
