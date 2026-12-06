@@ -1,84 +1,84 @@
 import { APP_CONFIG } from "../config/app-config.js";
-import { getReviewUrl } from "./pending-review-service.js";
-import { getResultsPath, TAKE_RESULTS } from "./result-service.js";
+import { getResultsPath, RESULTS_POPUP_PORT, TAKE_RESULTS } from "./result-service.js";
 
 let delivery;
 
+export function trackResultsPopup(port) {
+    if (port.name !== RESULTS_POPUP_PORT || port.sender?.id !== chrome.runtime.id || !port.sender.url) return;
+    const url = new URL(port.sender.url);
+    const id = url.searchParams.get("results");
+    const tabId = Number(url.searchParams.get("tab"));
+    if (!id || !Number.isInteger(tabId) || tabId < 1) return;
+    const popup = getResultsPath(id, tabId);
+    if (url.href !== chrome.runtime.getURL(popup)) return;
+    port.onDisconnect.addListener(async () => {
+        if (delivery?.id === id && delivery.results) return;
+        try {
+            const registered = await chrome.action.getPopup({ tabId });
+            if (registered === popup || registered === url.href) {
+                await chrome.action.setPopup({ tabId, popup: "" });
+            }
+        } catch {
+            // The source tab may have closed.
+        }
+    });
+}
+
 export function takeResults(message, sender) {
     if (message?.action !== TAKE_RESULTS || !delivery?.results ||
-        delivery.id !== message.id || sender.id !== chrome.runtime.id ||
-        ![getResultsPath(delivery.id), getResultsPath(delivery.id, true)].some(
-            path => sender.url === chrome.runtime.getURL(path)
-        ) || delivery.signal?.aborted) {
+        message.id !== delivery.id || sender.id !== chrome.runtime.id ||
+        sender.url !== delivery.url || delivery.signal.aborted) {
         return;
     }
-    const results = delivery.results;
+    const { results } = delivery;
     delivery.results = undefined;
     delivery.received();
     return results;
 }
 
-function waitForDelivery(receipt, signal) {
-    const deadline = AbortSignal.timeout(APP_CONFIG.RESULT_DELIVERY_TIMEOUT);
-    const stop = signal ? AbortSignal.any([deadline, signal]) : deadline;
+function waitForDelivery(receipt, milliseconds, signal) {
+    const stop = AbortSignal.any([AbortSignal.timeout(milliseconds), signal]);
+    if (stop.aborted) return Promise.resolve(false);
     return new Promise(resolve => {
-        const expired = () => resolve(false);
-        if (stop.aborted) {
-            expired();
-            return;
-        }
-        stop.addEventListener("abort", expired, { once: true });
+        const expire = () => resolve(false);
+        stop.addEventListener("abort", expire, { once: true });
         receipt.then(() => {
-            stop.removeEventListener("abort", expired);
+            stop.removeEventListener("abort", expire);
             resolve(true);
         });
     });
 }
 
-async function openResultsTab(id, review) {
-    const url = chrome.runtime.getURL(getResultsPath(id, true));
-    if (review) {
-        try {
-            const tab = await chrome.tabs.get(review.tabId);
-            if (tab.url === getReviewUrl(review.id)) {
-                await chrome.tabs.update(review.tabId, { url, active: true });
-                return;
-            }
-        } catch {
-            // The review tab may have closed during analysis.
-        }
-    }
-    await chrome.tabs.create({ url, active: true });
-}
-
-export async function openResultsPopup(windowId, results, review, signal) {
-    if (signal?.aborted) {
-        return;
-    }
+export async function openResultsPopup(tab, results, signal) {
+    if (signal.aborted) return;
+    const tabId = tab.id;
     const id = crypto.randomUUID();
+    const path = getResultsPath(id, tabId);
     const receipt = Promise.withResolvers();
-    // Keep results only until one authorized view claims them or delivery expires.
-    delivery = { id, results, received: receipt.resolve, signal };
+    delivery = { id, results, signal, url: chrome.runtime.getURL(path), received: receipt.resolve };
     try {
+        await chrome.action.setPopup({ tabId, popup: path });
+        if (signal.aborted) return;
         try {
-            await chrome.action.setPopup({ popup: getResultsPath(id) });
-            try {
-                await chrome.action.openPopup({ windowId });
-                if (await waitForDelivery(receipt.promise, signal)) {
-                    return true;
-                }
-            } finally {
-                await chrome.action.setPopup({ popup: "" });
-            }
+            await chrome.action.openPopup({ windowId: tab.windowId });
+            if (await waitForDelivery(receipt.promise, APP_CONFIG.RESULT_DELIVERY_TIMEOUT, signal)) return;
         } catch {
-            // Chrome can reject programmatic popup opening.
+            // If Chrome refuses the automatic popup, leave it on the original toolbar button briefly.
         }
-        if (!signal?.aborted && delivery.results) {
-            await openResultsTab(id, review);
-            return await waitForDelivery(receipt.promise, signal);
+        if (!signal.aborted && delivery.results) {
+            await Promise.allSettled([
+                chrome.action.setBadgeText({ tabId, text: "OK" }),
+                chrome.action.setTitle({ tabId, title: "Snapzivex results ready. Click to open." })
+            ]);
+            await waitForDelivery(receipt.promise, APP_CONFIG.RESULT_FALLBACK_TIMEOUT, signal);
         }
-        return !delivery.results;
     } finally {
+        const wasClaimed = !delivery.results;
         delivery = undefined;
+        await Promise.allSettled([
+            ...(wasClaimed ? [] : [chrome.action.setPopup({ tabId, popup: "" })]),
+            chrome.action.setBadgeText({ tabId, text: "" }),
+            chrome.action.setTitle({ tabId, title: "Snapzivex" })
+        ]);
     }
 }
