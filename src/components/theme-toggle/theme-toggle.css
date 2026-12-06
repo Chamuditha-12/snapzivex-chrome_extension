@@ -17,19 +17,13 @@
     font-family: var(--font-family);
     font-size: 18px;
 
-    cursor: pointer;
-
     transition:
         background var(--transition-fast),
         transform var(--transition-fast);
 }
 
-.theme-toggle:hover {
-    background: var(--glass-highlight);
-}
-
 .theme-toggle:active {
-    transform: scale(0.92);
+    transform: scale(var(--toggle-press-scale));
 }
 
 .theme-toggle:focus-visible {
