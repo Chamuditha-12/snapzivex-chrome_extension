@@ -2,9 +2,17 @@ import {
     AI_PROVIDERS
 } from "../providers/provider-registry.js";
 
-async function executeProvider(provider, text) {
+async function executeProvider(provider, text, image, signal) {
+    if (image && !provider.supportsImages) {
+        return {
+            modelId: provider.id,
+            state: "skipped",
+            message: "The configured model does not support screenshot input."
+        };
+    }
+
     try {
-        const message = await provider.analyze(text);
+        const message = await provider.analyze(text, image, signal);
 
         return {
             modelId: provider.id,
@@ -17,7 +25,9 @@ async function executeProvider(provider, text) {
         const suffix = Number.isInteger(status) && status >= 400 && status <= 599
             ? ` (HTTP ${status})`
             : "";
-        console.error(`${provider.name} request failed${suffix}.`);
+        if (signal?.reason?.name !== "AbortError") {
+            console.error(`${provider.name} request failed${suffix}.`);
+        }
 
         return {
             modelId: provider.id,
@@ -27,10 +37,10 @@ async function executeProvider(provider, text) {
     }
 }
 
-export async function analyzeText(text) {
+export async function analyzeInput(text, image = null, signal) {
     return Promise.all(
         AI_PROVIDERS.map(
-            provider => executeProvider(provider, text)
+            provider => executeProvider(provider, text, image, signal)
         )
     );
 }
