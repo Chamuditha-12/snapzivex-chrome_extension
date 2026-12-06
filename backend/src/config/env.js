@@ -7,9 +7,22 @@ export const ENV = Object.freeze({
 
     HOST: process.env.HOST || "127.0.0.1",
 
-    OPENAI_API_KEY: process.env.OPENAI_API_KEY || "",
+    AI_MOCK_MODE: process.env.AI_MOCK_MODE !== "false",
 
-    OPENAI_MODEL: process.env.OPENAI_MODEL || "gpt-4o-mini",
+    CLAUDE_API_KEY: process.env.CLAUDE_API_KEY || "",
+
+    CLAUDE_MODEL: process.env.CLAUDE_MODEL || "",
+
+    DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY || "",
+
+    DEEPSEEK_MODEL:
+        process.env.DEEPSEEK_MODEL || "deepseek-flash",
+
+    DEEPSEEK_THINKING:
+        process.env.DEEPSEEK_THINKING || "enabled",
+
+    DEEPSEEK_REASONING_EFFORT:
+        process.env.DEEPSEEK_REASONING_EFFORT || "high",
 
     REQUEST_TIMEOUT: 20000,
 
