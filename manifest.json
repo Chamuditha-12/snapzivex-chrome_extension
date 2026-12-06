@@ -4,6 +4,7 @@
     "version": "0.1.0",
     "description": "One click. Multiple minds.",
     "minimum_chrome_version": "127",
+    "options_page": "src/setup/setup.html",
 
     "permissions": [
     "storage",
