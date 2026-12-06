@@ -3,6 +3,16 @@
     "name": "Snapzivex",
     "version": "0.1.0",
     "description": "One click. Multiple minds.",
+    "minimum_chrome_version": "127",
+
+    "permissions": [
+        "storage"
+    ],
+
+    "background": {
+        "service_worker": "src/background/background.js",
+        "type": "module"
+    },
 
     "icons": {
         "16": "assets/icons/icon-16.png",
@@ -13,7 +23,6 @@
 
     "action": {
         "default_title": "Snapzivex",
-        "default_popup": "src/popup/popup.html",
 
         "default_icon": {
             "16": "assets/icons/icon-16.png",
