@@ -1,0 +1,38 @@
+.theme-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    width: 32px;
+    height: 32px;
+
+    flex-shrink: 0;
+
+    padding: 0;
+
+    border-radius: var(--radius-full);
+
+    color: var(--color-text-primary);
+
+    font-family: var(--font-family);
+    font-size: 18px;
+
+    cursor: pointer;
+
+    transition:
+        background var(--transition-fast),
+        transform var(--transition-fast);
+}
+
+.theme-toggle:hover {
+    background: var(--glass-highlight);
+}
+
+.theme-toggle:active {
+    transform: scale(0.92);
+}
+
+.theme-toggle:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
