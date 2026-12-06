@@ -7,6 +7,9 @@ export const ENV = Object.freeze({
 
     HOST: process.env.HOST || "127.0.0.1",
 
+    BACKEND_ACCESS_TOKEN:
+    process.env.BACKEND_ACCESS_TOKEN || "",
+
     AI_MOCK_MODE: process.env.AI_MOCK_MODE !== "false",
 
     CLAUDE_API_KEY: process.env.CLAUDE_API_KEY || "",
