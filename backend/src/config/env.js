@@ -1,6 +1,10 @@
+import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 
-dotenv.config();
+dotenv.config({
+    path: fileURLToPath(new URL("../../.env", import.meta.url)),
+    quiet: true
+});
 
 export const ENV = Object.freeze({
     PORT: Number(process.env.PORT || 3000),
@@ -24,6 +28,8 @@ export const ENV = Object.freeze({
 
     DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY || "",
 
+    DEEPSEEK_BASE_URL: "https://api.deepseek.com",
+
     DEEPSEEK_MODEL:
         process.env.DEEPSEEK_MODEL || "deepseek-flash",
 
@@ -32,6 +38,9 @@ export const ENV = Object.freeze({
 
     DEEPSEEK_REASONING_EFFORT:
         process.env.DEEPSEEK_REASONING_EFFORT || "high",
+
+    // DeepSeek counts reasoning and answer tokens against this limit.
+    DEEPSEEK_MAX_OUTPUT_TOKENS: 4096,
 
     REQUEST_TIMEOUT: 20000,
 

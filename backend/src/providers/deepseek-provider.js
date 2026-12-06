@@ -1,8 +1,31 @@
+import OpenAI from "openai";
+
+import { ANALYSIS_SYSTEM_PROMPT } from "../config/analysis-config.js";
 import { ENV } from "../config/env.js";
 
 import {
     generateMockResponse
 } from "./mock-provider.js";
+
+let client = null;
+
+function getClient() {
+    if (!ENV.DEEPSEEK_API_KEY) {
+        throw new Error("DeepSeek API key is missing.");
+    }
+
+    if (!client) {
+        client = new OpenAI({
+            apiKey: ENV.DEEPSEEK_API_KEY,
+            baseURL: ENV.DEEPSEEK_BASE_URL,
+            timeout: ENV.REQUEST_TIMEOUT,
+            maxRetries: 0,
+            logLevel: "off"
+        });
+    }
+
+    return client;
+}
 
 export const deepseekProvider = {
     id: "deepseek",
@@ -14,8 +37,29 @@ export const deepseekProvider = {
             return generateMockResponse(this.name);
         }
 
-        throw new Error(
-            "Live DeepSeek integration is not configured."
-        );
+        const response = await getClient().chat.completions.create({
+            model: ENV.DEEPSEEK_MODEL,
+            messages: [
+                { role: "system", content: ANALYSIS_SYSTEM_PROMPT },
+                { role: "user", content: text }
+            ],
+            max_tokens: ENV.DEEPSEEK_MAX_OUTPUT_TOKENS,
+            thinking: { type: ENV.DEEPSEEK_THINKING },
+            ...(ENV.DEEPSEEK_THINKING === "enabled" && {
+                reasoning_effort: ENV.DEEPSEEK_REASONING_EFFORT
+            }),
+            stream: false
+        }, {
+            // Keep the deadline active while the response body is read.
+            signal: AbortSignal.timeout(ENV.REQUEST_TIMEOUT)
+        });
+
+        const content = response?.choices?.[0]?.message?.content;
+        const message = typeof content === "string" ? content.trim() : "";
+        if (!message) {
+            throw new Error("Empty DeepSeek response.");
+        }
+
+        return message;
     }
 };

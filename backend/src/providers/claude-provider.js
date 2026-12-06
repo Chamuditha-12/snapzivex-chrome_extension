@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 
+import { ANALYSIS_SYSTEM_PROMPT } from "../config/analysis-config.js";
 import { ENV } from "../config/env.js";
 
 import {
@@ -21,7 +22,8 @@ function getClient() {
         client = new Anthropic({
             apiKey: ENV.CLAUDE_API_KEY,
             timeout: ENV.REQUEST_TIMEOUT,
-            maxRetries: 0
+            maxRetries: 0,
+            logLevel: "off"
         });
     }
 
@@ -43,8 +45,7 @@ export const claudeProvider = {
 
             max_tokens: ENV.MAX_OUTPUT_TOKENS,
 
-            system:
-                "Provide clear and concise explanations for permitted learning, programming and research.",
+            system: ANALYSIS_SYSTEM_PROMPT,
 
             messages: [
                 {

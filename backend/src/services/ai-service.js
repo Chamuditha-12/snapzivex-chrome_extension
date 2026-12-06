@@ -13,10 +13,11 @@ async function executeProvider(provider, text) {
         };
 
     } catch (error) {
-        console.error(
-            `${provider.name} request failed:`,
-            error.status || error.name
-        );
+        const status = error?.status;
+        const suffix = Number.isInteger(status) && status >= 400 && status <= 599
+            ? ` (HTTP ${status})`
+            : "";
+        console.error(`${provider.name} request failed${suffix}.`);
 
         return {
             modelId: provider.id,
