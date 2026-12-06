@@ -1,7 +1,12 @@
 import {
-    openAIProvider
-} from "./openai-provider.js";
+    claudeProvider
+} from "./claude-provider.js";
+
+import {
+    deepseekProvider
+} from "./deepseek-provider.js";
 
 export const AI_PROVIDERS = Object.freeze([
-    openAIProvider
+    claudeProvider,
+    deepseekProvider
 ]);
