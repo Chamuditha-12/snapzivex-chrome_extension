@@ -10,6 +10,12 @@ export const ENV = Object.freeze({
     BACKEND_ACCESS_TOKEN:
     process.env.BACKEND_ACCESS_TOKEN || "",
 
+    CLAUDE_MOCK_MODE:
+    process.env.CLAUDE_MOCK_MODE !== "false",
+
+    DEEPSEEK_MOCK_MODE:
+    process.env.DEEPSEEK_MOCK_MODE !== "false",
+
     AI_MOCK_MODE: process.env.AI_MOCK_MODE !== "false",
 
     CLAUDE_API_KEY: process.env.CLAUDE_API_KEY || "",

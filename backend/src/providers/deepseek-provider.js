@@ -10,7 +10,7 @@ export const deepseekProvider = {
     name: "DeepSeek",
 
     async analyze(text) {
-        if (ENV.AI_MOCK_MODE) {
+        if (ENV.AI_MOCK_MODE || ENV.DEEPSEEK_MOCK_MODE) {
             return generateMockResponse(this.name);
         }
 

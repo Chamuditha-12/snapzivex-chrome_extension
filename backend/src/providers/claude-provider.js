@@ -34,7 +34,7 @@ export const claudeProvider = {
     name: "Claude",
 
     async analyze(text) {
-        if (ENV.AI_MOCK_MODE) {
+        if (ENV.AI_MOCK_MODE || ENV.CLAUDE_MOCK_MODE) {
             return generateMockResponse("Claude");
         }
 
