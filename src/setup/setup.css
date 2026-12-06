@@ -87,7 +87,8 @@ button:focus-visible {
     border-radius: 16px;
 }
 
-.auth-settings input {
+.auth-settings input,
+#approved-test-pages {
     width: 100%;
     box-sizing: border-box;
     padding: 12px;
@@ -96,6 +97,16 @@ button:focus-visible {
     background: transparent;
     color: inherit;
     font: inherit;
+}
+
+#approved-test-pages {
+    resize: vertical;
+}
+
+#test-pages-help {
+    margin: 0;
+    font-size: var(--font-size-small);
+    color: var(--color-text-secondary);
 }
 
 .auth-settings button {
