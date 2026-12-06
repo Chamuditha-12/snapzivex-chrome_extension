@@ -1,7 +1,10 @@
-import { AI_MODELS } from "../config/ai-models.js";
+import {
+    AI_MODELS
+} from "../config/ai-models.js";
 
 import {
-    createAICard
+    createAICard,
+    updateAICard
 } from "../components/ai-card/ai-card.js";
 
 import {
@@ -12,23 +15,9 @@ import {
     initializeTheme
 } from "../services/theme-service.js";
 
-function renderAIModels() {
-    const container =
-        document.getElementById("ai-models");
-
-    if (!container) {
-        return;
-    }
-
-    const fragment =
-        document.createDocumentFragment();
-
-    AI_MODELS.forEach((model) => {
-        fragment.appendChild(createAICard(model));
-    });
-
-    container.replaceChildren(fragment);
-}
+import {
+    getResults
+} from "../services/result-service.js";
 
 function renderThemeToggle() {
     const container = document.getElementById(
@@ -44,10 +33,63 @@ function renderThemeToggle() {
     );
 }
 
-function initializePopup() {
-    initializeTheme();
-    renderThemeToggle();
-    renderAIModels();
+function renderAIModels(results) {
+    const container = document.getElementById(
+        "ai-models"
+    );
+
+    if (!container) {
+        return;
+    }
+
+    const fragment =
+        document.createDocumentFragment();
+
+    AI_MODELS.forEach((model) => {
+        const card = createAICard(model);
+
+        const result = results.find(
+            (item) => item.modelId === model.id
+        );
+
+        if (result) {
+            updateAICard(
+                card,
+                result.state,
+                result.message
+            );
+        }
+
+        fragment.appendChild(card);
+    });
+
+    container.replaceChildren(fragment);
 }
 
-initializePopup();
+function updateGlobalStatus(results) {
+    const status = document.getElementById(
+        "analysis-status"
+    );
+
+    if (!status) {
+        return;
+    }
+
+    status.textContent = results.length > 0
+        ? "Analysis complete"
+        : "No analysis results";
+}
+
+async function initializePopup() {
+    initializeTheme();
+
+    renderThemeToggle();
+
+    const results = await getResults();
+
+    renderAIModels(results);
+
+    updateGlobalStatus(results);
+}
+
+initializePopup().catch(console.error);
