@@ -2,16 +2,19 @@ import { API_CONFIG } from "../config/api-config.js";
 import { AUTH_CONFIG } from "../config/auth-config.js";
 import { getAccessToken } from "./auth-service.js";
 
-export async function apiRequest(endpoint, options = {}) {
-    const controller = new AbortController();
+export class BackendAuthenticationError extends Error {
+    constructor() {
+        super("Backend authentication required.");
+    }
+}
 
-    const timeout = setTimeout(
-        () => controller.abort(),
-        API_CONFIG.REQUEST_TIMEOUT
-    );
+export async function apiRequest(endpoint, { signal: callerSignal, ...options } = {}) {
+    const deadline = AbortSignal.timeout(API_CONFIG.REQUEST_TIMEOUT);
+    const signal = callerSignal ? AbortSignal.any([callerSignal, deadline]) : deadline;
 
     try {
         const token = await getAccessToken();
+        signal.throwIfAborted();
 
         const headers = {
             "Content-Type": "application/json",
@@ -27,14 +30,13 @@ export async function apiRequest(endpoint, options = {}) {
             {
                 ...options,
                 headers,
-                signal: controller.signal
+                redirect: "error",
+                signal
             }
         );
 
         if (response.status === 401) {
-            throw new Error(
-                "Backend authentication required."
-            );
+            throw new BackendAuthenticationError();
         }
 
         if (!response.ok) {
@@ -46,13 +48,11 @@ export async function apiRequest(endpoint, options = {}) {
         return await response.json();
 
     } catch (error) {
-        if (error.name === "AbortError") {
+        if (signal.aborted && signal.reason?.name === "TimeoutError") {
             throw new Error("API request timed out.");
         }
 
         throw error;
 
-    } finally {
-        clearTimeout(timeout);
     }
 }
