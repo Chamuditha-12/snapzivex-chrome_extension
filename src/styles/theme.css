@@ -64,8 +64,17 @@
 
     /* Animation */
     --transition-fast: 150ms ease;
-    --transition-normal: 200ms ease;
+    --glass-press-scale: 0.97;
+    --toggle-press-scale: 0.92;
     
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :root {
+        --transition-fast: 0s;
+        --glass-press-scale: 1;
+        --toggle-press-scale: 1;
+    }
 }
 
 /* Light theme */
