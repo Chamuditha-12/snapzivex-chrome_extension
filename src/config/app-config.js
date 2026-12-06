@@ -1,9 +1,9 @@
 export const APP_CONFIG = Object.freeze({
-    NAME: "Snapzivex",
-
     POPUP_PATH: "src/popup/popup.html",
 
-    RESULTS_STORAGE_KEY: "analysisResults",
+    PENDING_REVIEW_STORAGE_KEY: "pendingScreenshotReview",
+    SCREENSHOT_STORAGE_KEY: "pendingScreenshotData",
 
-    MOCK_PROCESSING_DELAY: 2000
+    REVIEW_TIMEOUT: 5 * 60 * 1000,
+    RESULT_DELIVERY_TIMEOUT: 1500
 });
