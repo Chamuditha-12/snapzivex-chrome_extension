@@ -11,6 +11,10 @@
     "activeTab"
     ],
 
+    "host_permissions": [
+    "http://127.0.0.1:3000/*"
+    ],
+
     "background": {
         "service_worker": "src/background/background.js",
         "type": "module"
