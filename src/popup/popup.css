@@ -26,24 +26,8 @@ body {
     padding: var(--spacing-md);
 }
 
-#screenshot-review:empty,
 .ai-models:empty {
     display: none;
-}
-
-body.popup-tab {
-    width: auto;
-    min-height: 100vh;
-    max-height: none;
-}
-
-.popup-tab .popup-container {
-    max-width: 64rem;
-    margin-inline: auto;
-}
-
-.popup-tab .screenshot-preview {
-    max-height: 65vh;
 }
 
 .status-container {
