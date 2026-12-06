@@ -5,7 +5,7 @@ import {
 } from "../services/auth-service.js";
 
 import {
-    analyzeText
+    checkBackendHealth
 } from "../services/ai-service.js";
 
 export function initializeAuthSettings() {
@@ -32,12 +32,9 @@ export function initializeAuthSettings() {
         try {
             await saveAccessToken(input.value);
 
-            const results = await analyzeText(
-                "Backend connection test."
-            );
-
-            if (!results.some(result => result.state === "success")) {
-                throw new Error("Provider test failed.");
+            const health = await checkBackendHealth();
+            if (health?.success !== true) {
+                throw new Error("Invalid backend health response.");
             }
 
             status.textContent = "Connected successfully";
