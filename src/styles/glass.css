@@ -8,14 +8,11 @@
     -webkit-backdrop-filter: blur(var(--glass-blur));
 
     box-shadow: var(--glass-shadow);
-
-    transition:
-        background var(--transition-normal),
-        border-color var(--transition-normal);
 }
 
 .glass-interactive {
     cursor: pointer;
+    transition: background var(--transition-fast);
 }
 
 .glass-interactive:hover {
@@ -23,5 +20,5 @@
 }
 
 .glass-interactive:active {
-    transform: scale(0.97);
+    transform: scale(var(--glass-press-scale));
 }
