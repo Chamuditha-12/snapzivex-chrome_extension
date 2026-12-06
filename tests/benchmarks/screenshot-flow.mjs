@@ -29,9 +29,20 @@ if (!backend.listening) await once(backend,'listening');
 let healthCount = 0, analysisCount = 0;
 const requestBytes = [];
 const requestTimings = [];
-backend.prependListener('request', (req, res) => { if (req.url === '/health') healthCount++; if (req.url === '/api/analyze') { analysisCount++; requestBytes.push(Number(req.headers['content-length'])); const start = performance.now(); res.once('finish',()=>requestTimings.push(performance.now()-start)); } });
+backend.prependListener("request", (req, res) => {
+ if (req.url === "/health") healthCount++;
+ if (req.url !== "/api/analyze") return;
+ analysisCount++;
+ requestBytes.push(Number(req.headers["content-length"]));
+ const start = performance.now();
+ res.once("finish", () => requestTimings.push(performance.now() - start));
+});
 const page = createServer((req,res) => {
  res.setHeader('Content-Type','text/html; charset=utf-8');
+ if (req.url === "/sensitive") {
+  res.end('<!doctype html><title>Sensitive fixture</title><input type="password">');
+  return;
+ }
  const examples = Array.from({ length: 15 }, (_, index) => `
   <article><b>Example ${index + 1}</b><pre><b>const</b> lesson = [12, 24, 36, 48];
 <b>let</b> count = ${index};
@@ -124,7 +135,7 @@ try {
  step = 'load unpacked extension';
  const { id } = await send('Extensions.loadUnpacked',{path:ext});
  const prefix = 'chrome-extension://' + id + '/';
- const getTargets = async () => (await send('Target.getTargets')).targetInfos;
+ const getTargets = async () => (await send('Target.getTargets', { filter: [{}] })).targetInfos;
  async function evaluate(targetId,expression) {
   const {sessionId} = await send('Target.attachToTarget',{targetId,flatten:true});
   try {
@@ -141,116 +152,146 @@ try {
   return targetId;
  }
 
- step = 'grant versioned consent and authenticate through setup UI';
+
+ step = 'approve the local test page and authenticate through setup';
+ const address = 'http://127.0.0.1:' + page.address().port;
+ const lesson = address + '/lesson';
+ const sensitive = address + '/sensitive';
  const setup = await create(prefix + 'src/setup/setup.html');
- await until(() => evaluate(setup,'Boolean(document.querySelector("#connect-backend"))'));
- await evaluate(setup,'document.querySelector("#allow-button").click(); document.querySelector("#backend-token").value = ' + JSON.stringify(token) + '; document.querySelector("#connect-backend").click();');
- await until(() => evaluate(setup,'document.querySelector("#backend-status").textContent === "Connected successfully" && document.querySelector("#setup-status").textContent.includes("Permission saved")'));
- assert.equal(healthCount,1);
- assert.equal(analysisCount,0);
+ await until(() => evaluate(setup, 'document.querySelector("#allow-button") && !document.querySelector("#allow-button").disabled'));
+ await evaluate(setup, `
+   document.querySelector("#approved-test-pages").value = ${JSON.stringify(lesson + "\n" + sensitive)};
+   document.querySelector("#allow-button").click();
+   document.querySelector("#backend-token").value = ${JSON.stringify(token)};
+   document.querySelector("#connect-backend").click();
+ `);
+ await until(() => evaluate(setup, 'document.querySelector("#backend-status").textContent === "Connected successfully" && document.querySelector("#setup-status").textContent.includes("approvals saved")'));
+ assert.equal(healthCount, 1);
+ assert.equal(analysisCount, 0);
 
- const learningPage = await create('http://127.0.0.1:' + page.address().port + '/');
+ const learningPage = await create(lesson);
  await until(() => evaluate(learningPage, 'document.readyState === "complete" && document.querySelectorAll("article").length === 15'));
- async function capture() {
-  await send('Target.activateTarget',{targetId:learningPage});
-  await until(() => evaluate(learningPage, 'document.visibilityState === "visible"'));
-  await evaluate(learningPage, 'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
-  const {targetInfos} = await send('Target.getTargets',{filter:[{type:'tab'}]});
-  const tabTarget = targetInfos.find(t=>t.url === 'http://127.0.0.1:' + page.address().port + '/');
-  if (!tabTarget) throw new Error('Browser tab target unavailable');
+ const worker = await until(async () => (await getTargets()).find(t => t.type === 'service_worker' && t.url.startsWith(prefix)));
+ await evaluate(worker.targetId, `(() => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (url, options) => {
+   if (url.endsWith("/api/analyze")) globalThis.benchmarkScreenshot = JSON.parse(options.body).screenshot;
+   return originalFetch(url, options);
+  };
+ })()`);
+ const getTabs = async () => (await send('Target.getTargets', { filter: [{ type: 'tab' }] })).targetInfos;
+
+ async function clickToolbar(targetId, url) {
+  await send('Target.activateTarget', { targetId });
+  await until(() => evaluate(targetId, 'document.visibilityState === "visible" && document.readyState === "complete"'));
+  await evaluate(targetId, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+  const tab = (await getTabs()).find(item => item.url === url);
+  assert.ok(tab, 'Browser tab target unavailable');
   const start = performance.now();
-  await send('Extensions.triggerAction',{id,targetId:tabTarget.targetId});
-  const review = await until(async () => (await getTargets()).find(t=>t.url.startsWith(prefix + 'src/popup/popup.html?review='))).catch(async error=>{
-   const targets=(await getTargets()).filter(t=>t.url.startsWith(prefix));
-   for (const target of targets.filter(t=>t.type === 'page')) {
-    const description = await evaluate(target.targetId,'document.querySelector("#analysis-status")?.textContent || "setup"').catch(()=> 'unavailable');
-    console.log('Extension view ' + target.url.slice(prefix.length).split('?')[0] + ': ' + description);
-   }
-   const saved=await evaluate(setup,'chrome.storage.session.get(["pendingScreenshotReview","analysisResults"]).then(data=>({pending:Boolean(data.pendingScreenshotReview),results:data.analysisResults?.map(item=>item.state)}))');
-   console.log('Extension session state ' + JSON.stringify(saved));
-   throw new Error('Toolbar action did not open review');
-  });
-  await until(() => evaluate(review.targetId,'Boolean(document.querySelector(".screenshot-preview")?.naturalWidth)')).catch(async ()=>{const status=await evaluate(review.targetId,'document.querySelector("#analysis-status")?.textContent');throw new Error('Review preview unavailable ('+status+')');});
-  return { targetId: review.targetId, milliseconds: performance.now()-start };
- }
- async function pendingCleared() {
-  return evaluate(setup, 'chrome.storage.session.get(["pendingScreenshotReview","pendingScreenshotData"]).then(data => Object.keys(data).length === 0)');
+  await send('Extensions.triggerAction', { id, targetId: tab.targetId });
+  return start;
  }
 
-
- step = 'select a repeatable results tab';
- const worker = await until(async () => (await getTargets()).find(t=>t.type==='service_worker'&&t.url.startsWith(prefix)));
- await evaluate(worker.targetId,'chrome.action.openPopup = async () => { throw new Error("Benchmark fallback"); }; true');
- step = 'measure screenshot review and analysis';
- const measurements = [];
- const referenceSession = await send('Target.attachToTarget',{targetId:learningPage,flatten:true});
+ step = 'measure one-click analysis';
+ const referenceSession = await send('Target.attachToTarget', { targetId: learningPage, flatten: true });
  const reference = await send('Page.captureScreenshot', {
-  format:'png', clip:{x:36,y:190,width:350,height:102,scale:1}
- },referenceSession.sessionId);
- await send('Target.detachFromTarget',{sessionId:referenceSession.sessionId});
+  format: 'png', clip: { x: 36, y: 190, width: 350, height: 102, scale: 1 }
+ }, referenceSession.sessionId);
+ await send('Target.detachFromTarget', { sessionId: referenceSession.sessionId });
+ const measurements = [];
+ const countBrowserTabs = () => evaluate(worker.targetId, 'chrome.tabs.query({}).then(tabs => tabs.length)');
+ const initialTabCount = await countBrowserTabs();
  for (let index = 0; index < 5; index++) {
-  step = 'measure screenshot review and analysis sample ' + (index + 1);
-  const {targetId, milliseconds} = await capture();
-  const metrics = await evaluate(targetId,`(async () => {
-    const img = document.querySelector(".screenshot-preview");
-    const canvas = new OffscreenCanvas(img.naturalWidth,img.naturalHeight);
-    const ctx = canvas.getContext("2d");
-    ctx.drawImage(img,0,0);
-    const pixels = ctx.getImageData(36,190,350,102).data;
-    const originalImage = new Image();
-    originalImage.src = "data:image/png;base64," + ${JSON.stringify(reference.data)};
-    await originalImage.decode();
-    const referenceCanvas = new OffscreenCanvas(350,102);
-    const referenceContext = referenceCanvas.getContext("2d");
-    referenceContext.drawImage(originalImage,0,0);
-    const original = referenceContext.getImageData(0,0,350,102).data;
-    const luma = (data,j) => data[j]*0.2126+data[j+1]*0.7152+data[j+2]*0.0722;
-    let textPixels = 0, retained = 0, lumaError = 0;
-    for (let j=0;j<pixels.length;j+=4) {
-      const referenceLuma = luma(original,j);
-      if (referenceLuma < 90) {
-        const actualLuma = luma(pixels,j);
-        textPixels++;
-        retained += Number(actualLuma < 120);
-        lumaError += Math.abs(referenceLuma-actualLuma);
-      }
+  step = 'measure one-click analysis sample ' + (index + 1);
+  const start = await clickToolbar(learningPage, lesson);
+  const popup = await until(async () => {
+   const views = (await getTargets()).filter(item => item.type === 'page' &&
+    item.url.startsWith(prefix + 'src/popup/popup.html?results='));
+   for (const view of views) {
+    if (await evaluate(view.targetId, 'document.querySelectorAll(".ai-card[data-state=success]").length === 2').catch(() => false)) {
+     return view;
     }
-    return {width:img.naturalWidth,height:img.naturalHeight,encodedCharacters:img.src.length,
-      textPixels, retainedTextPercent:100*retained/textPixels, meanTextLumaError:lumaError/textPixels,
-      sessionBytes:await chrome.storage.session.getBytesInUse() };
-  })()`);
-  if (index === 0) {
-    const previewThemes = await evaluate(targetId,`(() => {
-      const toggle = document.querySelector(".theme-toggle");
-      const current = () => document.documentElement.dataset.theme;
-      const dark = current(); toggle.click(); const light = current(); toggle.click(); const system = current();
-      return [dark,light,system === (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"),localStorage.getItem("snapzivex-theme")];
-    })()`);
-    assert.deepEqual(previewThemes,['dark','light',true,'system']);
-  }
-  const requestStart = performance.now();
-  await evaluate(targetId,'document.querySelector(".review-confirm").click()');
-  await until(async () => {
-    const views = (await getTargets()).filter(t=>t.url.startsWith(prefix+'src/popup/popup.html?results=')||t.url===prefix+'src/popup/popup.html');
-    for (const v of views) {
-      const ready = await evaluate(v.targetId,'[...document.querySelectorAll(".ai-card")].filter(card=>card.dataset.state==="success" && card.innerText.includes("Mock mode is active")).length').catch(()=>0);
-      if (ready===2) return v;
+   }
+   return false;
+  }).catch(async () => {
+   const status = await evaluate(worker.targetId, `(async () => {
+    const [tab] = await chrome.tabs.query({ active:true, currentWindow:true });
+    return { title:await chrome.action.getTitle({tabId:tab.id}),
+     badge:await chrome.action.getBadgeText({tabId:tab.id}),
+     hasPopup:Boolean(await chrome.action.getPopup({tabId:tab.id})) };
+   })()`);
+   const extensionTargets = [];
+   for (const item of (await getTargets()).filter(target => target.url.startsWith(prefix))) {
+    const frame = { type: item.type, page: item.url.slice(prefix.length).split("?")[0] };
+    if (item.type === "page" && frame.page === "src/popup/popup.html") {
+     frame.status = await evaluate(item.targetId, 'document.querySelector("#analysis-status")?.textContent').catch(() => null);
     }
-    return false;
+    extensionTargets.push(frame);
+   }
+   throw new Error("Results did not appear. Requests " + analysisCount + ", toolbar " +
+    JSON.stringify(status) + ", targets " + JSON.stringify(extensionTargets));
   });
-  assert.equal(await pendingCleared(),true);
-  measurements.push({...metrics, reviewMs:milliseconds, confirmMs:performance.now()-requestStart});
-  for (const view of (await getTargets()).filter(t=>t.url.startsWith(prefix+'src/popup/popup.html'))) {
-    await send('Target.closeTarget',{targetId:view.targetId}).catch(()=>{});
-  }
+  const elapsed = performance.now() - start;
+  assert.equal(await countBrowserTabs(), initialTabCount);
+  assert.equal(analysisCount, index + 1);
+  const encoded = await evaluate(worker.targetId, `(() => {
+   const screenshot = globalThis.benchmarkScreenshot;
+   delete globalThis.benchmarkScreenshot;
+   return screenshot;
+  })()`);
+  const metrics = await evaluate(popup.targetId, `(async () => {
+   async function imagePixels(src, width, height, x, y) {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    const context = new OffscreenCanvas(image.naturalWidth, image.naturalHeight).getContext("2d");
+    context.drawImage(image, 0, 0);
+    return { width: image.naturalWidth, height: image.naturalHeight, pixels: context.getImageData(x,y,width,height).data };
+   }
+   const capture = await imagePixels(${JSON.stringify(encoded)},350,102,36,190);
+   const original = await imagePixels("data:image/png;base64," + ${JSON.stringify(reference.data)},350,102,0,0);
+   const luma = (data,j) => data[j]*0.2126+data[j+1]*0.7152+data[j+2]*0.0722;
+   let textPixels = 0, retained = 0, lumaError = 0;
+   for (let j = 0; j < capture.pixels.length; j += 4) {
+    const expected = luma(original.pixels,j);
+    if (expected < 90) {
+     const actual = luma(capture.pixels,j);
+     textPixels++;
+     retained += Number(actual < 120);
+     lumaError += Math.abs(expected - actual);
+    }
+   }
+   return { width: capture.width, height: capture.height, textPixels,
+    retainedTextPercent:100*retained/textPixels, meanTextLumaError:lumaError/textPixels };
+  })()`);
+  measurements.push({ ...metrics, clickToResultsMs: elapsed });
+  await evaluate(popup.targetId, 'window.close()').catch(() => {});
+  await send('Target.closeTarget', { targetId: popup.targetId }).catch(() => {});
+  await until(async () => !(await getTargets()).some(t => t.targetId === popup.targetId))
+   .catch(() => { throw new Error("Chrome did not close the result view after the benchmark sample"); });
+  await until(() => evaluate(worker.targetId, `(async () => {
+   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+   return (await chrome.action.getPopup({tabId:tab.id})) === "";
+  })()`)).catch(() => { throw new Error("Toolbar popup registration remained after the view closed"); });
  }
- assert.equal(analysisCount,5);
- console.log(JSON.stringify({qualityOverride:comparisonQuality,measurements,requestBytes,requestTimings}));
+ for (const blocked of [address + "/unapproved", sensitive]) {
+  const target = await create(blocked);
+  await clickToolbar(target, blocked);
+  await until(() => evaluate(worker.targetId, `(async () => {
+   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+   return (await chrome.action.getBadgeText({tabId:tab.id})) === "!";
+  })()`));
+  assert.equal(analysisCount, 5);
+  assert.ok(!(await getTargets()).some(t => t.url.startsWith(prefix + 'src/popup/popup.html?results=')));
+  await send('Target.closeTarget', { targetId: target });
+ }
+ console.log(JSON.stringify({ qualityOverride: comparisonQuality, measurements, requestBytes, requestTimings,
+  approvedCaptures: analysisCount, blockedPages: 2, normalAnalysisOpenedTabs: 0 }));
  step = 'measure card construction and motion';
  const cards = await create(prefix+'src/popup/popup.html?results=tab');
  await until(() => evaluate(cards, 'Boolean(document.querySelector(".theme-toggle"))'));
  const cardMetrics = await evaluate(cards,`(async () => {
-   const { createAICard, updateAICard } = await import(chrome.runtime.getURL("src/components/ai-card/ai-card.js"));
+   const { createAICard } = await import(chrome.runtime.getURL("src/components/ai-card/ai-card.js"));
    const model = { id:"sample", initials:"S", name:"Sample", color:"#456abc" };
    const result = {state:"success",message:"A const binding cannot be reassigned."};
    const samples=[];
@@ -258,7 +299,7 @@ try {
      const start=performance.now();
      for(let i=0;i<2000;i++){
        const card=createAICard(model,result);
-       if(card.dataset.state!==result.state) updateAICard(card,result.state,result.message);
+       if (card.dataset.state !== result.state) throw new Error("Unexpected card state");
      }
      samples.push(performance.now()-start);
    }
