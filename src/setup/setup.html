@@ -62,6 +62,41 @@
 
         <p id="setup-status" role="status"></p>
 
+
+        <section class="glass-surface auth-settings">
+
+    <h2>Backend connection</h2>
+
+    <p>
+        Connect securely to your local Snapzivex server.
+    </p>
+
+    <label for="backend-token">
+        Backend access token
+    </label>
+
+    <input
+        type="password"
+        id="backend-token"
+        placeholder="Enter access token"
+        autocomplete="off"
+        spellcheck="false"
+    />
+
+    <button id="connect-backend" type="button">
+        Connect backend
+    </button>
+
+    <button id="disconnect-backend" type="button">
+        Disconnect
+    </button>
+
+    <p id="backend-status" role="status">
+        Not connected
+    </p>
+
+</section>
+
     </main>
 
     <script type="module" src="./setup.js"></script>
