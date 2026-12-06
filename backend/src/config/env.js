@@ -23,6 +23,7 @@ export const ENV = Object.freeze({
     AI_MOCK_MODE: process.env.AI_MOCK_MODE !== "false",
 
     CLAUDE_API_KEY: process.env.CLAUDE_API_KEY || "",
+    CLAUDE_BASE_URL: "https://api.anthropic.com",
 
     CLAUDE_MODEL: process.env.CLAUDE_MODEL || "",
 
