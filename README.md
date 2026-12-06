@@ -55,15 +55,22 @@ snapzivex/
 └── tests/
 ```
 
-## Installation
+## Local development
 
-Installation instructions will be available after
-the initial working version is released.
+1. Install the backend dependencies with `npm --prefix backend ci`.
+2. Configure the ignored `backend/.env` using `backend/.env.example` as a template and run `npm --prefix backend start`.
+3. Load this repository as an unpacked extension in `chrome://extensions`.
+4. In Snapzivex options, add the exact URLs of test pages you have permission to share, approve screenshot sharing, and connect using the backend access token.
+5. On an approved page, click the toolbar icon. The compact results popup opens when analysis finishes. If Chrome blocks automatic opening, the **OK** badge lets you open the same result briefly.
+
+Use dedicated test pages without credentials, confidential material, editable fields, or embedded frames. URL approvals apply to individual HTTPS pages or HTTP loopback pages. URLs with queries or fragments are ineligible.
+
+For live analysis, put your authorized replacement provider keys only in `backend/.env`. Set `AI_MOCK_MODE=false`, `CLAUDE_MOCK_MODE=false`, and `DEEPSEEK_MOCK_MODE=false`, and configure an image-capable Claude model and `deepseek-flash`. Restart the backend to apply the settings. Keep mock mode enabled for tests.
 
 ## Privacy
 
 Screenshot processing requires informed user consent.
-Screenshots are transmitted only to configured AI providers.
+Clicking the toolbar icon on an approved page requests capture and analysis. In live mode the local backend shares the screenshot with configured image-capable providers.
 
 API credentials must not be committed to the repository.
 
