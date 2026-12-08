@@ -2,7 +2,12 @@ import { API_CONFIG } from "../config/api-config.js";
 import { AUTH_CONFIG } from "../config/auth-config.js";
 import { getAccessToken } from "./auth-service.js";
 
-export class BackendRequestError extends Error {}
+export class BackendRequestError extends Error {
+    constructor(message, status) {
+        super(message);
+        this.status = status;
+    }
+}
 
 const messages = {
     400: "The backend rejected the analysis input.",
@@ -19,7 +24,7 @@ export async function apiRequest(endpoint, { signal: callerSignal, accessToken, 
     try {
         const token = accessToken ?? await getAccessToken();
         signal.throwIfAborted();
-        if (!token) throw new BackendRequestError(messages[401]);
+        if (!token) throw new BackendRequestError(messages[401], 401);
 
         const headers = {
             "Content-Type": "application/json",
@@ -42,7 +47,10 @@ export async function apiRequest(endpoint, { signal: callerSignal, accessToken, 
         );
 
         if (!response.ok) {
-            throw new BackendRequestError(messages[response.status] ?? "The backend could not process the request.");
+            throw new BackendRequestError(
+                messages[response.status] ?? "The backend could not process the request.",
+                response.status
+            );
         }
 
         return await response.json();
