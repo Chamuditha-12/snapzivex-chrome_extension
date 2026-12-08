@@ -8,6 +8,7 @@ import {
 } from "./mock-provider.js";
 
 let client = null;
+const mockMode = ENV.AI_MOCK_MODE || ENV.DEEPSEEK_MOCK_MODE;
 const visionModels = new Set([
     "deepseek-flash",
     "deepseek-v4-flash",
@@ -38,10 +39,11 @@ export const deepseekProvider = {
 
     name: "DeepSeek",
 
+    mockMode,
     supportsImages: visionModels.has(ENV.DEEPSEEK_MODEL),
 
     async analyze(text, image, signal) {
-        if (ENV.AI_MOCK_MODE || ENV.DEEPSEEK_MOCK_MODE) {
+        if (mockMode) {
             return generateMockResponse(this.name, signal);
         }
 
