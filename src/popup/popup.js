@@ -2,7 +2,7 @@ import { AI_MODELS } from "../config/ai-models.js";
 import { RESPONSE_STATES } from "../config/response-states.js";
 import { createAICard } from "../components/ai-card/ai-card.js";
 import { createThemeToggle } from "../components/theme-toggle/theme-toggle.js";
-import { getResults } from "../services/result-service.js";
+import { getPopupContent } from "../services/result-service.js";
 import { initializeTheme } from "../services/theme-service.js";
 
 const statusText = document.getElementById("analysis-status");
@@ -14,7 +14,24 @@ function setStatus(message, state) {
 }
 
 async function showResults(id) {
-    const results = id ? await getResults(id) : [];
+    const content = id ? await getPopupContent(id) : undefined;
+    if (content?.notice) {
+        setStatus(content.notice, "error");
+        if (content.showSettings) {
+            const settingsButton = document.getElementById("open-settings");
+            settingsButton.hidden = false;
+            settingsButton.addEventListener("click", async () => {
+                try {
+                    await chrome.runtime.openOptionsPage();
+                } catch {
+                    setStatus("Open Snapzivex options from chrome://extensions.", "error");
+                }
+            });
+        }
+        console.debug("[Snapzivex] Popup opened");
+        return;
+    }
+    const results = content?.results ?? [];
     if (results.length === 0) {
         setStatus(id ? "Results expired or already opened. Click the toolbar icon to try again." :
             "No analysis results", id ? "warning" : "idle");
@@ -45,8 +62,12 @@ async function showResults(id) {
 }
 
 async function initializePopup() {
-    initializeTheme();
-    document.getElementById("theme-toggle-container").replaceChildren(createThemeToggle());
+    try {
+        initializeTheme();
+        document.getElementById("theme-toggle-container").replaceChildren(createThemeToggle());
+    } catch {
+        console.debug("[Snapzivex] Saved theme unavailable");
+    }
     const id = new URLSearchParams(location.search).get("results");
     await showResults(id);
 }
