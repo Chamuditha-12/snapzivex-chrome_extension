@@ -2,7 +2,7 @@ import { AI_MODELS } from "../config/ai-models.js";
 import { RESPONSE_STATES } from "../config/response-states.js";
 import { createAICard } from "../components/ai-card/ai-card.js";
 import { createThemeToggle } from "../components/theme-toggle/theme-toggle.js";
-import { getResults, RESULTS_POPUP_PORT } from "../services/result-service.js";
+import { getResults } from "../services/result-service.js";
 import { initializeTheme } from "../services/theme-service.js";
 
 const statusText = document.getElementById("analysis-status");
@@ -26,6 +26,7 @@ async function showResults(id) {
     ));
     const modelList = document.getElementById("ai-models");
     modelList.replaceChildren(...cards);
+    console.debug("[Snapzivex] Popup opened");
     window.addEventListener("pagehide", () => {
         modelList.replaceChildren();
         setStatus("No analysis results", "idle");
@@ -47,10 +48,6 @@ async function initializePopup() {
     initializeTheme();
     document.getElementById("theme-toggle-container").replaceChildren(createThemeToggle());
     const id = new URLSearchParams(location.search).get("results");
-    if (id) {
-        const port = chrome.runtime.connect({ name: RESULTS_POPUP_PORT });
-        window.addEventListener("pagehide", () => port.disconnect(), { once: true });
-    }
     await showResults(id);
 }
 
