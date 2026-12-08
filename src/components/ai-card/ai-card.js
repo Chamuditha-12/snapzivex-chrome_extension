@@ -22,7 +22,8 @@ export function createAICard(model, result) {
 
     const status = document.createElement("span");
     status.className = "ai-model-status";
-    status.textContent = RESPONSE_STATUS_LABELS[state];
+    status.textContent = state === RESPONSE_STATES.SUCCESS && result.mode === "mock"
+        ? "Mock result" : RESPONSE_STATUS_LABELS[state];
 
     const response = document.createElement("div");
     response.className = "ai-model-response";
