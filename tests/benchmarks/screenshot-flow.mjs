@@ -23,6 +23,7 @@ const token = 'd'.repeat(64);
 const lmsOrigin = 'https://ugvle.ucsc.cmb.ac.lk';
 Object.assign(process.env, {
  HOST:'127.0.0.1', PORT:'0', BACKEND_ACCESS_TOKEN:token,
+ SNAPZIVEX_DEV_LOGS:'1',
  AI_MOCK_MODE:String(!live), CLAUDE_MOCK_MODE:String(!live), DEEPSEEK_MOCK_MODE:String(!live),
  ...(!live && { DEEPSEEK_MODEL:'deepseek-flash' })
 });
@@ -162,23 +163,28 @@ try {
   return targetId;
  }
 
+ async function hasStageLog(targetId, stage) {
+  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+  let found = false;
+  send.listen(sessionId, ({ method, params }) => {
+   if (method === 'Runtime.consoleAPICalled' && params.type === 'debug' &&
+       params.args.length === 1 && params.args[0].value === '[Snapzivex] ' + stage) found = true;
+  });
+  try {
+   await send('Runtime.enable', {}, sessionId);
+   return found;
+  } finally {
+   send.listen(sessionId, undefined);
+   await send('Target.detachFromTarget', { sessionId });
+  }
+ }
 
- step = 'approve the LMS origin and authenticate through setup';
+ step = 'prepare isolated LMS fixtures';
  const address = 'http://127.0.0.1:' + page.address().port;
  const lesson = lmsOrigin + '/practice/lesson?topic=variables#introduction';
  const sensitive = lmsOrigin + '/sensitive';
  const privateRoute = lmsOrigin + '/grade/report/index.php?id=1';
- const setup = await create(prefix + 'src/setup/setup.html');
- await until(() => evaluate(setup, 'document.querySelector("#allow-button") && !document.querySelector("#allow-button").disabled'));
- await evaluate(setup, `
-   document.querySelector("#approved-test-origins").value = ${JSON.stringify(lmsOrigin)};
-   document.querySelector("#allow-button").click();
-   document.querySelector("#backend-token").value = ${JSON.stringify(token)};
-   document.querySelector("#connect-backend").click();
- `);
- await until(() => evaluate(setup, 'document.querySelector("#backend-status").textContent === "Connected successfully" && document.querySelector("#setup-status").textContent.includes("approvals saved")'));
- assert.equal(healthCount, 1);
- assert.equal(analysisCount, 0);
+ const setupUrl = prefix + 'src/setup/setup.html';
 
  // Fulfill every LMS-origin request with synthetic content before it can reach the network.
  const learningPage = await create('about:blank');
@@ -223,6 +229,33 @@ try {
   await send('Extensions.triggerAction', { id, targetId: tab.targetId });
   return start;
  }
+
+ step = 'open setup from the toolbar and verify saved consent and authentication';
+ await clickToolbar(learningPage, lesson);
+ const setup = (await until(async () => (await getTargets()).find(target => target.url === setupUrl))).targetId;
+ await until(() => evaluate(setup, 'document.querySelector("#allow-button") && !document.querySelector("#allow-button").disabled'));
+ await evaluate(setup, `
+   document.querySelector("#approved-test-origins").value = ${JSON.stringify(lmsOrigin)};
+   document.querySelector("#allow-button").click();
+   document.querySelector("#backend-token").value = ${JSON.stringify(token)};
+   document.querySelector("#connect-backend").click();
+ `);
+ await until(() => evaluate(setup, 'document.querySelector("#backend-status").textContent === "Connected successfully" && document.querySelector("#setup-status").textContent.includes("approvals saved")'));
+ assert.ok(await evaluate(setup, `(async () => {
+  const { getSharingConsent, isApprovedPage } = await import(chrome.runtime.getURL("src/services/consent-service.js"));
+  const consent = await getSharingConsent();
+  return isApprovedPage(consent, ${JSON.stringify(lesson)}) && consent.origins.length === 1;
+ })()`));
+ if (!live) {
+  await evaluate(setup, `
+    document.querySelector("#backend-token").value = "e".repeat(64);
+    document.querySelector("#connect-backend").click();
+  `);
+  await until(() => evaluate(setup, 'document.querySelector("#backend-status").textContent.includes("Connect the backend")'));
+ }
+ assert.equal(healthCount, live ? 1 : 2);
+ assert.equal(analysisCount, 0);
+ await send('Target.activateTarget', { targetId: learningPage });
 
  async function waitForPopup() {
   return until(async () => {
@@ -275,7 +308,13 @@ try {
    await navigateLesson(url);
   }
   const start = await clickToolbar(learningPage, url);
+  if (!live && index === 0) {
+   await until(() => analysisCount === 1);
+   assert.equal((await getTargets()).some(t => t.url.startsWith(prefix + 'src/popup/popup.html?results=')), false);
+   await clickToolbar(learningPage, url);
+  }
   const popup = await waitForPopup();
+  if (index === 0) assert.ok(await hasStageLog(popup.targetId, 'Popup opened'));
   const states = await evaluate(popup.targetId,
    'Array.from(document.querySelectorAll(".ai-card[data-state]"), card => card.dataset.state)');
   if (live) {
@@ -290,6 +329,14 @@ try {
   const elapsed = performance.now() - start;
   assert.equal(await countBrowserTabs(), initialTabCount);
   assert.equal(analysisCount, index + 1);
+  assert.ok(await evaluate(popup.targetId, `(() => {
+   const cards = Array.from(document.querySelectorAll(".ai-card"));
+   return document.querySelector(".popup-container").getBoundingClientRect().width === 300 &&
+    cards.map(card => card.dataset.modelId).join(",") === "claude,deepseek" &&
+    cards.every(card => card.classList.contains("glass-surface") && card.querySelector(".ai-model-response").textContent.trim());
+  })()`));
+  assert.deepEqual(await evaluate(worker.targetId,
+   'Promise.all([chrome.storage.session.get("pendingAnalysisResults"), chrome.alarms.get("expireAnalysisResults")])'), [{}, null]);
   const encoded = await evaluate(worker.targetId, `(() => {
    const screenshot = globalThis.benchmarkScreenshot;
    delete globalThis.benchmarkScreenshot;
@@ -321,6 +368,7 @@ try {
     retainedTextPercent:100*retained/textPixels, meanTextLumaError:lumaError/textPixels };
   })()`);
   measurements.push({ ...metrics, clickToResultsMs: elapsed });
+  assert.ok(metrics.textPixels > 0 && metrics.retainedTextPercent >= 95);
   await evaluate(popup.targetId, 'window.close()').catch(() => {});
   await send('Target.closeTarget', { targetId: popup.targetId }).catch(() => {});
   await until(async () => !(await getTargets()).some(t => t.targetId === popup.targetId))
@@ -357,6 +405,26 @@ try {
   await send('Target.closeTarget', { targetId: popup.targetId }).catch(() => {});
   await until(async () => !(await getTargets()).some(t => t.targetId === popup.targetId));
   await send('Target.detachFromTarget', { sessionId: extensionSession });
+
+  step = 'expire an unopened result through the Chrome alarm';
+  await evaluate(worker.targetId, 'chrome.action.openPopup = () => Promise.reject(new Error("Simulated popup refusal"))');
+  await clickToolbar(learningPage, lesson);
+  await until(() => evaluate(worker.targetId, `(async () => {
+   const { pendingAnalysisResults: pending } = await chrome.storage.session.get("pendingAnalysisResults");
+   return pending && (await chrome.action.getBadgeText({ tabId: pending.tabId })) === "OK";
+  })()`));
+  const expiredTab = await evaluate(worker.targetId, `(async () => {
+   const { pendingAnalysisResults: pending } = await chrome.storage.session.get("pendingAnalysisResults");
+   pending.expiresAt = Date.now() + 250;
+   await chrome.storage.session.set({ pendingAnalysisResults: pending });
+   await chrome.alarms.create("expireAnalysisResults", { when: pending.expiresAt });
+   return pending.tabId;
+  })()`);
+  await until(() => evaluate(worker.targetId, `(async () => {
+   const { pendingAnalysisResults: pending } = await chrome.storage.session.get("pendingAnalysisResults");
+   return !pending && !(await chrome.action.getPopup({ tabId: ${expiredTab} })) &&
+    !(await chrome.action.getBadgeText({ tabId: ${expiredTab} }));
+  })()`));
  }
 
  for (const blocked of [sensitive, privateRoute, address + "/unapproved"]) {
@@ -364,18 +432,23 @@ try {
   const sameOrigin = blocked.startsWith(lmsOrigin);
   if (sameOrigin) await navigateLesson(blocked);
   const target = sameOrigin ? learningPage : await create(blocked);
+  await send('Target.activateTarget', { targetId: target });
+  await evaluate(worker.targetId, `(async () => {
+   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+   await chrome.action.setBadgeText({ tabId: tab.id, text: "" });
+  })()`);
   await clickToolbar(target, blocked);
   await until(() => evaluate(worker.targetId, `(async () => {
    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
    return (await chrome.action.getBadgeText({tabId:tab.id})) === "!";
   })()`));
-  assert.equal(analysisCount, practicePages.length + Number(!live));
+  assert.equal(analysisCount, practicePages.length + (live ? 0 : 2));
   assert.ok(!(await getTargets()).some(t => t.url.startsWith(prefix + 'src/popup/popup.html?results=')));
   if (!sameOrigin) await send('Target.closeTarget', { targetId: target });
  }
  console.log(JSON.stringify({ qualityOverride: comparisonQuality, measurements, requestBytes, requestTimings,
   approvedCaptures: analysisCount, automaticPopups: practicePages.length, manualPopupsAfterWorkerStop: Number(!live),
-  blockedPages: 3, normalAnalysisOpenedTabs: 0 }));
+  unopenedResultsExpired: Number(!live), blockedPages: 3, normalAnalysisOpenedTabs: 0 }));
  step = 'measure card construction and motion';
  const cards = await create(prefix+'src/popup/popup.html?results=tab');
  await until(() => evaluate(cards, 'Boolean(document.querySelector(".theme-toggle"))'));
@@ -395,10 +468,29 @@ try {
    return samples;
  })()`);
  const {sessionId}=await send('Target.attachToTarget',{targetId:cards,flatten:true});
- await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]},sessionId);
+ await send('Emulation.setEmulatedMedia',{features:[
+  {name:'prefers-reduced-motion',value:'reduce'},
+  {name:'prefers-color-scheme',value:'light'}
+ ]},sessionId);
+ const themeStates = await evaluate(cards, `(() => {
+  const toggle = document.querySelector(".theme-toggle");
+  return Array.from({ length: 3 }, (_, index) => {
+   const state = [toggle.title, document.documentElement.dataset.theme];
+   if (index < 2) toggle.click();
+   return state;
+  });
+ })()`);
+ assert.deepEqual(themeStates, [
+  ['Current theme: dark', 'dark'], ['Current theme: light', 'light'], ['Current theme: system', 'light']
+ ]);
+ await send('Emulation.setEmulatedMedia',{features:[
+  {name:'prefers-reduced-motion',value:'reduce'},
+  {name:'prefers-color-scheme',value:'dark'}
+ ]},sessionId);
+ await until(() => evaluate(cards, 'document.documentElement.dataset.theme === "dark"'));
  const motion = await send('Runtime.evaluate',{expression:'getComputedStyle(document.querySelector(".theme-toggle")).transitionDuration',returnByValue:true},sessionId);
  await send('Target.detachFromTarget',{sessionId});
- console.log(JSON.stringify({cardMetrics,reducedMotionTransition:motion.result.value}));
+ console.log(JSON.stringify({cardMetrics, verifiedThemes: ['dark', 'light', 'system'], reducedMotionTransition:motion.result.value}));
  await send('Browser.close').catch(()=>{});
 } catch (error) {
  console.error(step + ': ' + error.message);
