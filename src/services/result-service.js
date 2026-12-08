@@ -8,6 +8,7 @@ export function getResultsPath(id, tabId) {
 }
 
 export async function getResults(id) {
-    const response = await chrome.runtime.sendMessage({ action: TAKE_RESULTS, id }).catch(() => null);
+    const response = await chrome.runtime.sendMessage({ action: TAKE_RESULTS, id });
+    if (response?.error) throw new Error("Unable to retrieve results.");
     return response?.results ?? [];
 }
