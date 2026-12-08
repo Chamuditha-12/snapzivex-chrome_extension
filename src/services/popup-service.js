@@ -1,7 +1,8 @@
 import { APP_CONFIG } from "../config/app-config.js";
-import { getResultsPath, RESULTS_POPUP_PORT, TAKE_RESULTS } from "./result-service.js";
+import { getResultsPath, TAKE_RESULTS } from "./result-service.js";
 
 const storageKey = "pendingAnalysisResults";
+const expiryAlarm = "expireAnalysisResults";
 let pendingChanges = Promise.resolve();
 
 function updatePending(change) {
@@ -35,7 +36,10 @@ async function resetPopup(tabId, id) {
 async function discard(pending) {
     await chrome.storage.session.remove(storageKey);
     await resetPopup(pending.tabId, pending.id);
-    await setToolbarStatus(pending.tabId, "", "Snapzivex");
+    await Promise.allSettled([
+        chrome.alarms.clear(expiryAlarm),
+        setToolbarStatus(pending.tabId, "", "Snapzivex")
+    ]);
 }
 
 export function discardResults(tabId) {
@@ -55,15 +59,11 @@ function sourceFromPopup(sender) {
     }
 }
 
-export function trackResultsPopup(port) {
-    if (port.name !== RESULTS_POPUP_PORT) return;
-    const source = sourceFromPopup(port.sender);
-    if (!source) return;
-    port.onDisconnect.addListener(() => {
-        updatePending(pending => {
-            if (pending?.id !== source.id) return resetPopup(source.tabId, source.id);
-        }).catch(() => {});
-    });
+export function expirePendingResults(alarm) {
+    if (alarm.name !== expiryAlarm) return;
+    updatePending(pending => {
+        if (pending && pending.expiresAt <= Date.now()) return discard(pending);
+    }).catch(() => {});
 }
 
 export async function takeResults(message, sender) {
@@ -72,13 +72,9 @@ export async function takeResults(message, sender) {
     if (!source || message.id !== source.id) return;
     return updatePending(async pending => {
         if (pending?.id !== source.id || pending.tabId !== source.tabId) return;
-        if (pending.expiresAt <= Date.now()) {
-            await discard(pending);
-            return;
-        }
-        await chrome.storage.session.remove(storageKey);
-        await setToolbarStatus(source.tabId, "", "Snapzivex");
-        return pending.results;
+        const unexpired = pending.expiresAt > Date.now();
+        await discard(pending);
+        if (unexpired) return pending.results;
     });
 }
 
@@ -93,12 +89,14 @@ async function registerPopup(tabId, id) {
     return true;
 }
 
-async function tryOpenPopup(tab) {
+async function tryOpenPopup(tab, signal) {
     try {
         const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
-        if (active?.id === tab.id) await chrome.action.openPopup({ windowId: tab.windowId });
+        if (!signal?.aborted && active?.id === tab.id && active.url === tab.url) {
+            await chrome.action.openPopup({ windowId: tab.windowId });
+        }
     } catch {
-        // Chrome can deny the automatic open. The registered toolbar popup stays available.
+        console.debug("[Snapzivex] Automatic popup unavailable. Toolbar fallback ready.");
     }
 }
 
@@ -121,12 +119,19 @@ export async function openResultsPopup(tab, results, signal) {
         if (pending) await discard(pending);
         if (signal.aborted) return false;
 
-        const id = crypto.randomUUID();
-        await chrome.storage.session.set({
-            [storageKey]: { id, tabId: tab.id, results, expiresAt: Date.now() + APP_CONFIG.RESULT_FALLBACK_TIMEOUT }
-        });
+        const record = {
+            id: crypto.randomUUID(), tabId: tab.id, results,
+            expiresAt: Date.now() + APP_CONFIG.RESULT_FALLBACK_TIMEOUT
+        };
+        await chrome.alarms.create(expiryAlarm, { when: record.expiresAt });
         if (signal.aborted) return false;
-        return registerPopup(tab.id, id);
+        await chrome.storage.session.set({ [storageKey]: record });
+        console.debug("[Snapzivex] Results saved");
+        if (signal.aborted) {
+            await discard(record);
+            return false;
+        }
+        return registerPopup(tab.id, record.id);
     });
-    if (registered && !signal.aborted) await tryOpenPopup(tab);
+    if (registered && !signal.aborted) await tryOpenPopup(tab, signal);
 }
