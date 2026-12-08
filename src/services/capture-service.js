@@ -2,28 +2,28 @@ import {
     CAPTURE_CONFIG
 } from "../config/capture-config.js";
 
+export class ScreenshotCaptureError extends Error {}
+
 export async function captureVisibleTab(windowId) {
     if (!Number.isInteger(windowId)) {
-        throw new Error("Invalid browser window.");
+        throw new ScreenshotCaptureError("Open the practice page in a Chrome window and try again.");
     }
 
+    let screenshot;
     try {
-        const screenshot =
-            await chrome.tabs.captureVisibleTab(
-                windowId,
-                {
-                    format: CAPTURE_CONFIG.FORMAT,
-                    quality: CAPTURE_CONFIG.QUALITY
-                }
-            );
-
-        if (!screenshot || screenshot.length > CAPTURE_CONFIG.MAX_DATA_URL_LENGTH) {
-            throw new Error("Screenshot is empty or too large.");
-        }
-
-        return screenshot;
-
+        screenshot = await chrome.tabs.captureVisibleTab(windowId, {
+            format: CAPTURE_CONFIG.FORMAT,
+            quality: CAPTURE_CONFIG.QUALITY
+        });
     } catch {
-        throw new Error("Screenshot capture failed.");
+        throw new ScreenshotCaptureError("Chrome could not capture the tab. Keep the practice page visible and try again.");
     }
+    const prefix = `data:image/${CAPTURE_CONFIG.FORMAT};base64,`;
+    if (typeof screenshot !== "string" || !screenshot.startsWith(prefix) || screenshot.length === prefix.length) {
+        throw new ScreenshotCaptureError("Chrome returned an empty or unsupported screenshot. Try again on an HTML practice page.");
+    }
+    if (screenshot.length > CAPTURE_CONFIG.MAX_DATA_URL_LENGTH) {
+        throw new ScreenshotCaptureError("The screenshot is too large. Make the browser window smaller and try again.");
+    }
+    return screenshot;
 }
