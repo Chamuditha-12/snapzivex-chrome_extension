@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { AUTH_CONFIG } from "../src/config/auth-config.js";
+import { CAPTURE_CONFIG } from "../src/config/capture-config.js";
 import { PRIVACY_CONFIG } from "../src/config/privacy-config.js";
 import { apiRequest } from "../src/services/api-client.js";
 import { grantSharingConsent, normalizeTestOrigin } from "../src/services/consent-service.js";
@@ -31,7 +32,7 @@ async function until(check) {
 
 async function worker(t, { consentVersion = PRIVACY_CONFIG.CONSENT_VERSION,
     approved = [origin], unsafe = false, unsafeAfterCapture = false, reloadDuringCapture = false,
-    popupFails = false, request, authenticated = true } = {}) {
+    popupFails = false, registrationFailures = 0, capture = () => screenshot, request, authenticated = true } = {}) {
     const session = authenticated ? { [AUTH_CONFIG.STORAGE_KEY]: token } : {};
     const local = { [key]: { approved: true, version: consentVersion, origins: approved } };
     const storage = values => ({
@@ -52,6 +53,7 @@ async function worker(t, { consentVersion = PRIVACY_CONFIG.CONSENT_VERSION,
     const delivered = [];
     let popup = "";
     let badge = "";
+    let title;
     let opens = 0;
     let captures = 0;
     let optionsOpened = 0;
@@ -87,26 +89,34 @@ async function worker(t, { consentVersion = PRIVACY_CONFIG.CONSENT_VERSION,
         },
         action: {
             onClicked: click,
-            setPopup: async ({ tabId, popup: path }) => { assert.equal(tabId, source.id); popup = path; },
+            setPopup: async ({ tabId, popup: path }) => {
+                assert.equal(tabId, source.id);
+                if (path && registrationFailures > 0) {
+                    registrationFailures--;
+                    throw new Error("Registration unavailable");
+                }
+                popup = path;
+            },
             setBadgeText: async ({ text }) => { badge = text; },
-            setTitle: async () => {},
+            setBadgeBackgroundColor: async () => {},
+            setTitle: async ({ title: text }) => { title = text; },
             getPopup: async () => popup,
             openPopup: async () => {
                 opens++;
                 if (popupFails) throw new Error("Popup unavailable");
-                delivered.push((await displayPopup()).results);
+                delivered.push((await displayPopup()).content);
             }
         },
         tabs: {
             query: async () => [current],
-            captureVisibleTab: async () => { captures++; return screenshot; },
+            captureVisibleTab: async () => { captures++; return capture(); },
             create: async () => assert.fail("Unexpected tab"),
             onActivated: activated, onUpdated: updated, onRemoved: removed
         },
         scripting: { executeScript: async () => {
             inspections++;
             return [{
-                result: !(unsafe || (unsafeAfterCapture && captures > 0)),
+                result: unsafe || (unsafeAfterCapture && captures > 0) ? "sensitive" : "eligible",
                 documentId: reloadDuringCapture && captures > 0 ? "replacement" : "original"
             }];
         } },
@@ -131,6 +141,7 @@ async function worker(t, { consentVersion = PRIVACY_CONFIG.CONSENT_VERSION,
         get opens() { return opens; },
         get popup() { return popup; },
         get badge() { return badge; },
+        get title() { return title; },
         requestLog, delivered, session, local, claim, displayPopup, alarms,
         expire: name => alarm.fire({ name }),
         navigate: () => updated.fire(source.id, { status: "loading" }),
@@ -163,19 +174,22 @@ test("stale approval opens setup before any capture or network request", async t
     assert.equal(app.requestLog.length, 0);
 });
 
-for (const [description, options, tab] of [
-    ["another host", {}, { ...source, url: origin + ".example/lesson" }],
-    ["another port", {}, { ...source, url: origin + ":444/lesson" }],
-    ["incognito", {}, { ...source, incognito: true }],
-    ["sensitive page", { unsafe: true }, source],
-    ["missing authentication", { authenticated: false }, source]
+for (const [description, options, tab, message, settings = false] of [
+    ["another host", {}, { ...source, url: origin + ".example/lesson" }, /origin is unapproved/, true],
+    ["another port", {}, { ...source, url: origin + ":444/lesson" }, /origin is unapproved/, true],
+    ["incognito", {}, { ...source, incognito: true }, /blocked in incognito/],
+    ["sensitive page", { unsafe: true }, source, /editable fields or embedded content/],
+    ["missing authentication", { authenticated: false }, source, /No backend token/, true]
 ]) {
-    test(description + " prevents capture and upload", async t => {
+    test(description + " displays an explanation without capturing or uploading", async t => {
         const app = await worker(t, options);
         app.click(tab);
-        await until(() => app.badge === "!");
+        await until(() => app.delivered.length === 1);
+        assert.match(app.delivered[0].notice, message);
+        assert.equal(app.delivered[0].showSettings, settings);
         assert.equal(app.captures, 0);
-        assert.equal(app.opens, 0);
+        assert.equal(app.opens, 1);
+        assert.equal(app.badge, "");
         assert.equal(app.requestLog.length, 0);
     });
 }
@@ -199,7 +213,7 @@ test("one click checks, captures and uploads once, then opens compact partial re
     ] }));
     await until(() => app.delivered.length === 1);
     assert.equal(app.popup, "");
-    assert.deepEqual(app.delivered[0].map(result => result.state), ["success", "error"]);
+    assert.deepEqual(app.delivered[0].results.map(result => result.state), ["success", "error"]);
     assert.deepEqual(Object.keys(app.session), [AUTH_CONFIG.STORAGE_KEY]);
     assert.equal(app.alarms.size, 0);
     assert.deepEqual(debug.mock.calls.map(call => call.arguments), [
@@ -215,17 +229,19 @@ test("one click checks, captures and uploads once, then opens compact partial re
 test("a page that becomes sensitive during capture never uploads the image", async t => {
     const app = await worker(t, { unsafeAfterCapture: true });
     app.click();
-    await until(() => app.badge === "!");
+    await until(() => app.delivered.length === 1);
+    assert.match(app.delivered[0].notice, /editable fields/);
     assert.equal(app.captures, 1);
     assert.equal(app.inspections, 2);
     assert.equal(app.requestLog.length, 0);
-    assert.equal(app.opens, 0);
+    assert.equal(app.opens, 1);
 });
 
 test("replacing the document at the same URL during capture prevents upload", async t => {
     const app = await worker(t, { reloadDuringCapture: true });
     app.click();
-    await until(() => app.badge === "!");
+    await until(() => app.delivered.length === 1);
+    assert.match(app.delivered[0].notice, /reloaded during capture/);
     assert.equal(app.captures, 1);
     assert.equal(app.requestLog.length, 0);
 });
@@ -235,10 +251,10 @@ test("a rejected automatic popup falls back to one toolbar click without a new t
     app.click();
     await until(() => app.badge === "OK");
     const path = app.popup;
-    assert.equal((await app.claim(path, { id: "foreign-extension" })).results, undefined);
+    assert.equal((await app.claim(path, { id: "foreign-extension" })).content, undefined);
     assert.equal(JSON.stringify(app.session).includes(screenshot), false);
-    assert.equal((await app.displayPopup()).results.length, 2);
-    assert.equal((await app.claim(path)).results, undefined);
+    assert.equal((await app.displayPopup()).content.results.length, 2);
+    assert.equal((await app.claim(path)).content, undefined);
     assert.equal(app.popup, "");
     assert.equal(app.requestLog.length, 1);
 });
@@ -252,10 +268,66 @@ test("an unopened result is erased when its alarm expires", async t => {
     t.mock.method(Date, "now", () => when + 1);
     app.expire(name);
     await until(() => !app.popup && app.badge === "");
-    assert.equal((await app.claim(path)).results, undefined);
+    assert.equal((await app.claim(path)).content, undefined);
     assert.deepEqual(Object.keys(app.session), [AUTH_CONFIG.STORAGE_KEY]);
     assert.equal(app.alarms.size, 0);
 });
+
+test("a blocked auto-open leaves an actionable error and navigation clears it", async t => {
+    const app = await worker(t, { authenticated: false, popupFails: true });
+    app.click();
+    await until(() => app.opens === 1);
+    assert.equal(app.badge, "!");
+    assert.match(app.title, /No backend token.*Click to open/);
+    const path = app.popup;
+    app.navigate();
+    await until(() => app.badge === "" && app.popup === "");
+    assert.equal((await app.claim(path)).content, undefined);
+    assert.equal(app.requestLog.length, 0);
+});
+
+test("retrying popup registration opens the saved notice without recapturing", async t => {
+    const app = await worker(t, { authenticated: false, registrationFailures: 1 });
+    app.click();
+    await until(() => /Click to try opening/.test(app.title));
+    assert.equal(app.popup, "");
+    // Wait out the first click handler before simulating a second user action.
+    await delay(5);
+    app.click();
+    await until(() => app.delivered.length === 1);
+    assert.match(app.delivered[0].notice, /No backend token/);
+    assert.equal(app.captures, 0);
+    assert.equal(app.badge, "");
+});
+
+test("provider failures use the warning badge and keep their individual results", async t => {
+    const results = [
+        { modelId: "claude", state: "error", message: "Provider timed out." },
+        { modelId: "deepseek", state: "skipped", message: "Unsupported image input." }
+    ];
+    const app = await worker(t, { popupFails: true, request: () => Response.json({ results }) });
+    app.click();
+    await until(() => app.opens === 1);
+    assert.equal(app.badge, "!");
+    assert.match(app.title, /no AI answers/);
+    assert.deepEqual((await app.displayPopup()).content.results, results);
+    assert.equal(app.badge, "");
+});
+
+for (const [capture, message] of [
+    [() => { throw new Error("Restricted capture"); }, /Chrome could not capture/],
+    [() => "data:image/gif;base64,AAAA", /unsupported screenshot/],
+    [() => screenshot + "A".repeat(CAPTURE_CONFIG.MAX_DATA_URL_LENGTH), /screenshot is too large/]
+]) {
+    test(`capture failure ${message} is displayed without uploading`, async t => {
+        const app = await worker(t, { capture });
+        app.click();
+        await until(() => app.delivered.length === 1);
+        assert.match(app.delivered[0].notice, message);
+        assert.equal(app.requestLog.length, 0);
+        assert.equal(app.badge, "");
+    });
+}
 
 for (const operation of ["navigate", "switchTab", "revoke", "disconnect"]) {
     test(operation + " cancels an in-flight analysis", async t => {
@@ -279,6 +351,7 @@ for (const operation of ["navigate", "switchTab", "revoke", "disconnect"]) {
 for (const [status, message] of [
     [401, "Connect the backend"],
     [413, "size limit"],
+    [415, "screenshot format"],
     [429, "Too many requests"],
     [200, "incomplete or invalid provider results"]
 ]) {
@@ -286,10 +359,21 @@ for (const [status, message] of [
         const app = await worker(t, { request: () => Response.json({}, { status }) });
         app.click();
         await until(() => app.delivered.length === 1);
-        assert.ok(app.delivered[0].every(result => result.state === "error" && result.message.includes(message)));
+        assert.ok(app.delivered[0].notice.includes(message));
+        assert.equal(app.delivered[0].showSettings, status === 401);
         assert.equal(app.popup, "");
     });
 }
+
+test("an unreachable backend displays a connection error", async t => {
+    const app = await worker(t, {
+        request: () => { throw new TypeError("Synthetic network error"); }
+    });
+    app.click();
+    await until(() => app.delivered.length === 1);
+    assert.match(app.delivered[0].notice, /Could not reach the local backend/);
+    assert.equal(app.badge, "");
+});
 
 test("the API deadline covers the response body", async t => {
     const deadline = new AbortController();
