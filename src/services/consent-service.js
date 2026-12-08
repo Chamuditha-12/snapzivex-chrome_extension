@@ -2,8 +2,8 @@ import { PRIVACY_CONFIG } from "../config/privacy-config.js";
 
 const key = PRIVACY_CONFIG.CONSENT_STORAGE_KEY;
 
-export function normalizeTestPage(value) {
-    if (typeof value !== "string" || /[?#]/.test(value)) {
+export function normalizeTestOrigin(value) {
+    if (typeof value !== "string") {
         return null;
     }
     try {
@@ -13,7 +13,7 @@ export function normalizeTestPage(value) {
             (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))) {
             return null;
         }
-        return url.href;
+        return url.origin;
     } catch {
         return null;
     }
@@ -22,12 +22,12 @@ export function normalizeTestPage(value) {
 export function isCurrentConsent(consent) {
     return consent?.approved === true &&
         consent.version === PRIVACY_CONFIG.CONSENT_VERSION &&
-        Array.isArray(consent.pages) && consent.pages.length > 0;
+        Array.isArray(consent.origins) && consent.origins.length > 0;
 }
 
 export function isApprovedPage(consent, url) {
-    const page = normalizeTestPage(url);
-    return Boolean(page && isCurrentConsent(consent) && consent.pages.includes(page));
+    const origin = normalizeTestOrigin(url);
+    return Boolean(origin && isCurrentConsent(consent) && consent.origins.includes(origin));
 }
 
 export async function getSharingConsent() {
@@ -36,15 +36,15 @@ export async function getSharingConsent() {
 }
 
 export async function grantSharingConsent(addresses) {
-    const pages = addresses.map(normalizeTestPage);
-    if (!pages.length || pages.includes(null)) {
-        throw new Error("Enter an exact HTTPS or local test page URL without a query or fragment.");
+    const origins = addresses.map(normalizeTestOrigin);
+    if (!origins.length || origins.includes(null)) {
+        throw new Error("Enter an HTTPS test origin or an HTTP loopback test origin.");
     }
     await chrome.storage.local.set({
         [key]: {
             approved: true,
             version: PRIVACY_CONFIG.CONSENT_VERSION,
-            pages: [...new Set(pages)]
+            origins: [...new Set(origins)]
         }
     });
 }
