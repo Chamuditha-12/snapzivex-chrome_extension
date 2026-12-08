@@ -62,6 +62,31 @@ test("authentication rejects the analysis before parsing the screenshot body", a
     assert.equal((await malformed.json()).message, "Unable to read analysis request.");
 });
 
+test("the backend deadline returns timeout errors for both stalled providers", async t => {
+    const timeout = new AbortController();
+    const deadline = AbortSignal.timeout.bind(AbortSignal);
+    const started = Promise.withResolvers();
+    let providerCalls = 0;
+    t.mock.method(AbortSignal, "timeout", ms => ms === 20000 ? timeout.signal : deadline(ms));
+    t.mock.method(console, "error", () => {});
+    const previousImageSupport = deepseekProvider.supportsImages;
+    deepseekProvider.supportsImages = true;
+    t.after(() => { deepseekProvider.supportsImages = previousImageSupport; });
+    for (const provider of [claudeProvider, deepseekProvider]) {
+        t.mock.method(provider, "analyze", (text, image, signal) => new Promise((resolve, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            if (++providerCalls === 2) started.resolve();
+        }));
+    }
+    const pending = request("/api/analyze", token, JSON.stringify({ screenshot }));
+    await started.promise;
+    timeout.abort(new DOMException("Synthetic deadline", "TimeoutError"));
+    const response = await pending;
+    assert.equal(response.status, 200);
+    const { results } = await response.json();
+    assert.ok(results.every(result => result.state === "error" && /timed out/.test(result.message)));
+});
+
 test("unsupported DeepSeek models are skipped for screenshots and available for text", async t => {
     const deepseek = t.mock.method(deepseekProvider, "analyze");
     const vision = await request("/api/analyze", token, JSON.stringify({ screenshot }));
