@@ -1,6 +1,7 @@
 import { SCREENSHOT_PROMPT } from "../config/analysis-config.js";
 import { ENV } from "../config/env.js";
 import { analyzeInput } from "../services/ai-service.js";
+import { logDevelopmentEvent } from "../services/development-log.js";
 import { parseScreenshot } from "../services/screenshot-input.js";
 
 export async function analyze(request, response) {
@@ -9,6 +10,10 @@ export async function analyze(request, response) {
     const valid = screenshot === undefined
         ? typeof text === "string" && text.trim() && text.length <= 4000
         : Boolean(image) && text === undefined;
+    const trace = response.locals.analysis;
+    trace.inputChecked = true;
+    logDevelopmentEvent(trace.requestId, "BACKEND_REQUEST_RECEIVED", trace.startedAt,
+        valid ? undefined : { code: "invalidInput", httpStatus: 400 });
 
     if (!valid) {
         return response.status(400).json({
@@ -27,7 +32,7 @@ export async function analyze(request, response) {
     response.once("close", abortProviderCalls);
 
     try {
-        const results = await analyzeInput(image ? SCREENSHOT_PROMPT : text, image, signal);
+        const results = await analyzeInput(image ? SCREENSHOT_PROMPT : text, image, signal, trace.requestId);
         if (response.destroyed) {
             return;
         }
