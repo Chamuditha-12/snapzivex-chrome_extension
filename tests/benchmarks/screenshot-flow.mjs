@@ -32,6 +32,16 @@ if (!backend.listening) await once(backend,'listening');
 let healthCount = 0, analysisCount = 0;
 const requestBytes = [];
 const requestTimings = [];
+const backendStages = [];
+const originalDebug = console.debug;
+const logPrefix = '[Snapzivex] ';
+console.debug = entry => {
+ if (typeof entry === 'string' && entry.startsWith(logPrefix + '{')) {
+  backendStages.push(JSON.parse(entry.slice(logPrefix.length)));
+ } else {
+  originalDebug(entry);
+ }
+};
 backend.prependListener("request", (req, res) => {
  if (req.url === "/health") healthCount++;
  if (req.url !== "/api/analyze") return;
@@ -163,16 +173,19 @@ try {
   return targetId;
  }
 
- async function hasStageLog(targetId, stage) {
+ async function readStageLogs(targetId) {
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-  let found = false;
+  const entries = [];
   send.listen(sessionId, ({ method, params }) => {
-   if (method === 'Runtime.consoleAPICalled' && params.type === 'debug' &&
-       params.args.length === 1 && params.args[0].value === '[Snapzivex] ' + stage) found = true;
+   if (method !== 'Runtime.consoleAPICalled' || params.type !== 'debug' || params.args.length !== 1) return;
+   const value = params.args[0].value;
+   if (typeof value === 'string' && value.startsWith(logPrefix + '{')) {
+    entries.push(JSON.parse(value.slice(logPrefix.length)));
+   }
   });
   try {
    await send('Runtime.enable', {}, sessionId);
-   return found;
+   return entries;
   } finally {
    send.listen(sessionId, undefined);
    await send('Target.detachFromTarget', { sessionId });
@@ -212,6 +225,12 @@ try {
  let worker = await until(getWorker);
  await evaluate(worker.targetId, `(() => {
   const originalFetch = globalThis.fetch;
+  const originalCapture = chrome.tabs.captureVisibleTab;
+  chrome.tabs.captureVisibleTab = async (windowId, options) => {
+   const [tab] = await chrome.tabs.query({ active: true, windowId });
+   globalThis.benchmarkTarget = { tabId: tab.id, windowId: tab.windowId, captureWindowId: windowId, url: tab.url };
+   return originalCapture(windowId, options);
+  };
   globalThis.fetch = (url, options) => {
    if (url.endsWith("/api/analyze")) globalThis.benchmarkScreenshot = JSON.parse(options.body).screenshot;
    return originalFetch(url, options);
@@ -231,8 +250,16 @@ try {
  }
 
  step = 'open setup from the toolbar and verify saved consent and authentication';
+ await until(() => evaluate(worker.targetId, 'chrome.action.onClicked.hasListeners()'));
  await clickToolbar(learningPage, lesson);
- const setup = (await until(async () => (await getTargets()).find(target => target.url === setupUrl))).targetId;
+ const setup = (await until(async () => (await getTargets()).find(target => target.url === setupUrl))
+  .catch(async () => {
+   const stages = await readStageLogs(worker.targetId)
+    .then(entries => entries.map(({ stage, status, error }) => ({ stage, status, error })))
+    .catch(() => []);
+   throw new Error('Setup did not open. Worker stages ' + JSON.stringify(stages));
+  })).targetId;
+ step = 'approve the synthetic LMS origin in the setup page';
  await until(() => evaluate(setup, 'document.querySelector("#allow-button") && !document.querySelector("#allow-button").disabled'));
  await evaluate(setup, `
    document.querySelector("#approved-test-origins").value = ${JSON.stringify(lmsOrigin)};
@@ -341,7 +368,24 @@ try {
    await clickToolbar(learningPage, url);
   }
   const popup = await waitForPopup();
-  if (index === 0) assert.ok(await hasStageLog(popup.targetId, 'Popup opened'));
+  if (index === 0) {
+   const requestId = new URL(popup.url).searchParams.get('results');
+   const events = [
+    ...(await readStageLogs(worker.targetId)), ...backendStages, ...(await readStageLogs(popup.targetId))
+   ].filter(entry => entry.requestId === requestId);
+   const stages = [
+    'EXTENSION_CLICKED', 'SCREENSHOT_CAPTURED', 'BACKEND_REQUEST_SENT', 'BACKEND_REQUEST_RECEIVED',
+    'CLAUDE_ANALYSIS_COMPLETED', 'DEEPSEEK_ANALYSIS_COMPLETED', 'AI_RESPONSES_RECEIVED',
+    'RESULTS_SAVED', 'POPUP_OPENED'
+   ];
+   assert.deepEqual(events.map(entry => entry.stage).sort(), [...stages].sort());
+   assert.ok(events.every(entry => entry.durationMs >= 0 && Number.isFinite(Date.parse(entry.timestamp))));
+   if (!live) assert.ok(events.every(entry => entry.status === 'PASS'));
+   console.log(JSON.stringify({ mode: live ? 'live' : 'mock', stageTimings: Object.fromEntries(stages.map(stage => {
+    const { status, durationMs, httpStatus, error, source } = events.find(entry => entry.stage === stage);
+    return [stage, { status, durationMs, httpStatus, error, source }];
+   })) }));
+  }
   const states = await evaluate(popup.targetId,
    'Array.from(document.querySelectorAll(".ai-card[data-state]"), card => card.dataset.state)');
   if (live) {
@@ -353,9 +397,15 @@ try {
    console.log(JSON.stringify({ liveOutcomes: outcomes }));
   }
   assert.deepEqual(states, ['success', 'success'], 'Provider result states');
+  if (!live) assert.ok(await evaluate(popup.targetId,
+   'Array.from(document.querySelectorAll(".ai-model-status")).every(status => status.textContent === "Mock result")'));
   const elapsed = performance.now() - start;
   assert.equal(await countBrowserTabs(), initialTabCount);
   assert.equal(analysisCount, index + 1);
+  const captureTarget = await evaluate(worker.targetId, 'globalThis.benchmarkTarget');
+  assert.equal(captureTarget.tabId, Number(new URL(popup.url).searchParams.get('tab')));
+  assert.equal(captureTarget.captureWindowId, captureTarget.windowId);
+  assert.equal(captureTarget.url, url);
   assert.ok(await evaluate(popup.targetId, `(() => {
    const cards = Array.from(document.querySelectorAll(".ai-card"));
    return document.querySelector(".popup-container").getBoundingClientRect().width === 300 &&
@@ -456,6 +506,28 @@ try {
     !(await chrome.action.getBadgeText({ tabId: ${expiredTab} }));
   })()`));
   await evaluate(worker.targetId, 'chrome.action.openPopup = globalThis.originalOpenPopup; delete globalThis.originalOpenPopup');
+
+  step = 'recover a stale warning popup with no saved result';
+  await evaluate(worker.targetId, `(async () => {
+   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+   const popup = "src/popup/popup.html?" + new URLSearchParams({ results: crypto.randomUUID(), tab: tab.id });
+   await chrome.action.setPopup({ tabId: tab.id, popup });
+   await chrome.action.setBadgeText({ tabId: tab.id, text: "!" });
+  })()`);
+  await clickToolbar(learningPage, lesson);
+  const stalePopup = await waitForPopup('document.querySelector("#analysis-status")?.textContent.includes("Results expired")');
+  assert.ok(await evaluate(worker.targetId, `(async () => {
+   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+   return !(await chrome.action.getPopup({ tabId: tab.id })) && !(await chrome.action.getBadgeText({ tabId: tab.id }));
+  })()`));
+  await evaluate(stalePopup.targetId, 'window.close()').catch(() => {});
+  await send('Target.closeTarget', { targetId: stalePopup.targetId }).catch(() => {});
+  await until(async () => !(await getTargets()).some(t => t.targetId === stalePopup.targetId));
+  await clickToolbar(learningPage, lesson);
+  const freshPopup = await waitForPopup();
+  await evaluate(freshPopup.targetId, 'window.close()').catch(() => {});
+  await send('Target.closeTarget', { targetId: freshPopup.targetId }).catch(() => {});
+  await until(async () => !(await getTargets()).some(t => t.targetId === freshPopup.targetId));
  }
 
  for (const [blocked, message, settings] of [
@@ -468,14 +540,14 @@ try {
   if (sameOrigin) await navigateLesson(blocked);
   const target = sameOrigin ? learningPage : await create(blocked);
   await expectNotice(target, blocked, message, settings);
-  assert.equal(analysisCount, practicePages.length + (live ? 0 : 2));
+  assert.equal(analysisCount, practicePages.length + (live ? 0 : 3));
   assert.ok(!(await getTargets()).some(t => t.url.startsWith(prefix + 'src/popup/popup.html?results=')));
   if (!sameOrigin) await send('Target.closeTarget', { targetId: target });
  }
  console.log(JSON.stringify({ qualityOverride: comparisonQuality, measurements, requestBytes, requestTimings,
   approvedCaptures: analysisCount, automaticPopups: practicePages.length, manualPopupsAfterWorkerStop: Number(!live),
   unopenedResultsExpired: Number(!live), blockedPageNotices: 3, missingSessionTokenNotices: Number(!live),
-  normalAnalysisOpenedTabs: 0 }));
+  orphanedPopupsRecovered: Number(!live), normalAnalysisOpenedTabs: 0 }));
  step = 'measure card construction and motion';
  const cards = await create(prefix+'src/popup/popup.html?results=tab');
  await until(() => evaluate(cards, 'Boolean(document.querySelector(".theme-toggle"))'));
@@ -523,6 +595,7 @@ try {
  console.error(step + ': ' + error.message);
  process.exitCode = 1;
 } finally {
+ console.debug = originalDebug;
  if (child && child.exitCode === null) child.kill();
  await Promise.all([backend,page].map(srv=>new Promise(resolve=>srv.close(resolve))));
  if (path.dirname(scratch) === base && path.basename(scratch).startsWith('snapzivex-browser-test-')) {
