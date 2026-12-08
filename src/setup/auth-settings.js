@@ -1,8 +1,10 @@
 import {
     saveAccessToken,
     removeAccessToken,
-    isAuthenticated
+    isAuthenticated,
+    normalizeAccessToken
 } from "../services/auth-service.js";
+import { BackendRequestError } from "../services/api-client.js";
 
 import {
     checkBackendHealth
@@ -22,7 +24,7 @@ export function initializeAuthSettings() {
         status.textContent = authenticated
             ? "Token configured"
             : "Not connected";
-    });
+    }).catch(() => { status.textContent = "Unable to read connection settings."; });
 
     connect.addEventListener("click", async () => {
         connect.disabled = true;
@@ -30,19 +32,20 @@ export function initializeAuthSettings() {
         status.textContent = "Connecting...";
 
         try {
-            await saveAccessToken(input.value);
-
-            const health = await checkBackendHealth();
+            const token = normalizeAccessToken(input.value);
+            const health = await checkBackendHealth(token);
             if (health?.success !== true) {
-                throw new Error("Invalid backend health response.");
+                throw new BackendRequestError("Invalid backend health response.");
             }
+            await saveAccessToken(token);
 
             status.textContent = "Connected successfully";
             input.value = "";
 
         } catch (error) {
-            await removeAccessToken();
-            status.textContent = error.message;
+            status.textContent = error instanceof BackendRequestError || error.message === "Invalid access token."
+                ? error.message
+                : "Unable to save connection settings.";
 
         } finally {
             connect.disabled = false;
@@ -51,9 +54,12 @@ export function initializeAuthSettings() {
     });
 
     disconnect.addEventListener("click", async () => {
-        await removeAccessToken();
-
-        input.value = "";
-        status.textContent = "Disconnected";
+        try {
+            await removeAccessToken();
+            input.value = "";
+            status.textContent = "Disconnected";
+        } catch {
+            status.textContent = "Unable to disconnect the backend.";
+        }
     });
 }
