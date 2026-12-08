@@ -43,7 +43,8 @@ test("live SDK adapters send images concurrently in each provider's format", { t
     const { analyzeInput } = await import("../backend/src/services/ai-service.js");
     const data = "/9j/2Q==";
     const dataUrl = "data:image/jpeg;base64," + data;
-    const results = await analyzeInput("Explain a JavaScript variable.", { mediaType: "image/jpeg", data, dataUrl });
+    const requestId = crypto.randomUUID();
+    const results = await analyzeInput("Explain a JavaScript variable.", { mediaType: "image/jpeg", data, dataUrl }, undefined, requestId);
     assert.deepEqual(results.map(item => item.state), ["success", "success"]);
     assert.deepEqual(calls.get("https://api.anthropic.com/v1/messages").messages[0].content[1], {
         type: "image", source: { type: "base64", media_type: "image/jpeg", data }
@@ -51,15 +52,20 @@ test("live SDK adapters send images concurrently in each provider's format", { t
     assert.deepEqual(calls.get("https://api.deepseek.com/chat/completions").messages[1].content[1], {
         type: "image_url", image_url: { url: dataUrl }
     });
-    assert.deepEqual(debug.mock.calls.map(call => call.arguments[0]).sort(), [
-        "[Snapzivex] Claude response received (live)",
-        "[Snapzivex] DeepSeek response received (live)"
+    assert.ok(results.every(result => result.mode === "live"));
+    const stages = debug.mock.calls.map(call => JSON.parse(call.arguments[0].slice("[Snapzivex] ".length)));
+    assert.deepEqual(stages.map(entry => entry.stage).sort(), [
+        "CLAUDE_ANALYSIS_COMPLETED", "DEEPSEEK_ANALYSIS_COMPLETED"
     ]);
+    assert.ok(stages.every(entry => entry.requestId === requestId && entry.mode === "live" && entry.status === "PASS"));
 
     failureMode = "http";
     const failed = await analyzeInput("Describe the test image.", { mediaType: "image/jpeg", data, dataUrl });
     assert.match(failed[0].message, /rejected the API key/);
     assert.match(failed[1].message, /provider timed out/i);
+    const failures = debug.mock.calls.slice(2).map(call => JSON.parse(call.arguments[0].slice("[Snapzivex] ".length)));
+    assert.deepEqual(failures.map(entry => entry.httpStatus).sort(), [401, 504]);
+    assert.ok(failures.every(entry => entry.status === "FAIL" && !entry.error.includes("Synthetic upstream detail")));
     assert.deepEqual(errors.mock.calls.map(call => call.arguments[0]).sort(), [
         "Claude request failed (HTTP 401).",
         "DeepSeek request failed (HTTP 504)."
