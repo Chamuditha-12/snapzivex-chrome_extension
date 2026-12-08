@@ -28,7 +28,7 @@ export async function inspectActiveTab(tab) {
     try {
         const [current] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
         if (current?.id !== tab.id || current.url !== tab.url || current.incognito) {
-            return { notice: blockedMessages.changed };
+            return { notice: blockedMessages.changed, code: "changed" };
         }
         const [inspection] = await chrome.scripting.executeScript({
             target: { tabId: tab.id },
@@ -39,10 +39,10 @@ export async function inspectActiveTab(tab) {
             return { documentId: inspection.documentId };
         }
         if (Object.hasOwn(blockedMessages, inspection?.result)) {
-            return { notice: blockedMessages[inspection.result] };
+            return { notice: blockedMessages[inspection.result], code: inspection.result };
         }
     } catch {
         // Restricted or unloaded pages cannot be inspected safely.
     }
-    return { notice: "Chrome could not inspect this page. Open a visible practice page and try again." };
+    return { notice: "Chrome could not inspect this page. Open a visible practice page and try again.", code: "inspect" };
 }
