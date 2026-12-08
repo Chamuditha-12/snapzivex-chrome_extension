@@ -1,5 +1,6 @@
 import { json, Router } from "express";
 import { logDevelopmentEvent } from "../services/development-log.js";
+import { isDiagnosticId, REQUEST_ID_HEADER } from "../../../src/utils/diagnostics.js";
 
 import {
     analyze
@@ -11,13 +12,24 @@ import {
 
 const router = Router();
 
+export function startAnalysisTrace(request, response, next) {
+    const suppliedId = request.get(REQUEST_ID_HEADER);
+    const requestId = isDiagnosticId(suppliedId) ? suppliedId : crypto.randomUUID();
+    const startedAt = Date.now();
+    response.locals.analysis = { requestId, startedAt };
+    response.once("finish", () => {
+        if (!response.locals.analysis.inputChecked) {
+            logDevelopmentEvent(requestId, "BACKEND_REQUEST_RECEIVED", startedAt, {
+                code: "backendRejected", httpStatus: response.statusCode
+            });
+        }
+    });
+    next();
+}
+
 router.post(
     "/analyze",
     requireAuthentication,
-    (request, response, next) => {
-        logDevelopmentEvent("Backend request received");
-        next();
-    },
     json({ limit: "6mb" }),
     analyze
 );
