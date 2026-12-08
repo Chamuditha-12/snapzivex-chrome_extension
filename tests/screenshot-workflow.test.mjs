@@ -5,7 +5,7 @@ import { AUTH_CONFIG } from "../src/config/auth-config.js";
 import { PRIVACY_CONFIG } from "../src/config/privacy-config.js";
 import { apiRequest } from "../src/services/api-client.js";
 import { grantSharingConsent, normalizeTestOrigin } from "../src/services/consent-service.js";
-import { RESULTS_POPUP_PORT, TAKE_RESULTS } from "../src/services/result-service.js";
+import { TAKE_RESULTS } from "../src/services/result-service.js";
 
 const screenshot = "data:image/jpeg;base64,/9j/2Q==";
 const token = "a".repeat(64);
@@ -42,12 +42,13 @@ async function worker(t, { consentVersion = PRIVACY_CONFIG.CONSENT_VERSION,
     const requestLog = [];
     const click = event();
     const message = event();
-    const connect = event();
-    const disconnect = event();
+    const alarms = new Map();
+    const alarm = event();
     const activated = event();
     const updated = event();
     const removed = event();
     const consentChanged = event();
+    const sessionChanged = event();
     const delivered = [];
     let popup = "";
     let badge = "";
@@ -65,16 +66,7 @@ async function worker(t, { consentVersion = PRIVACY_CONFIG.CONSENT_VERSION,
         ));
     }
 
-    function closePopup() {
-        disconnect.fire();
-    }
-
     function displayPopup() {
-        connect.fire({
-            name: RESULTS_POPUP_PORT,
-            sender: { id: chrome.runtime.id, url: chrome.runtime.getURL(popup) },
-            onDisconnect: disconnect
-        });
         return claim(popup);
     }
 
@@ -91,8 +83,7 @@ async function worker(t, { consentVersion = PRIVACY_CONFIG.CONSENT_VERSION,
             id: "test-extension",
             getURL: path => "chrome-extension://test-extension/" + path,
             openOptionsPage: async () => { optionsOpened++; },
-            onMessage: message,
-            onConnect: connect
+            onMessage: message
         },
         action: {
             onClicked: click,
@@ -119,22 +110,35 @@ async function worker(t, { consentVersion = PRIVACY_CONFIG.CONSENT_VERSION,
                 documentId: reloadDuringCapture && captures > 0 ? "replacement" : "original"
             }];
         } },
-        storage: { local: { ...storage(local), onChanged: consentChanged }, session: storage(session) }
+        alarms: {
+            onAlarm: alarm,
+            create: async (name, when) => { alarms.set(name, when); },
+            clear: async name => alarms.delete(name)
+        },
+        storage: {
+            local: { ...storage(local), onChanged: consentChanged },
+            session: { ...storage(session), onChanged: sessionChanged }
+        }
     };
 
     t.after(() => { delete globalThis.chrome; });
     await import("../src/background/background.js?" + crypto.randomUUID());
     return {
-        click: (tab = source) => { current = tab; click.fire(tab); },
+        click: (tab = current) => { current = tab; click.fire(tab); },
         get captures() { return captures; },
         get inspections() { return inspections; },
         get optionsOpened() { return optionsOpened; },
         get opens() { return opens; },
         get popup() { return popup; },
         get badge() { return badge; },
-        requestLog, delivered, session, local, claim, closePopup, displayPopup,
+        requestLog, delivered, session, local, claim, displayPopup, alarms,
+        expire: name => alarm.fire({ name }),
         navigate: () => updated.fire(source.id, { status: "loading" }),
         switchTab: () => activated.fire({ windowId: source.windowId, tabId: 99 }),
+        disconnect: () => {
+            delete session[AUTH_CONFIG.STORAGE_KEY];
+            sessionChanged.fire({ [AUTH_CONFIG.STORAGE_KEY]: { oldValue: token } });
+        },
         revoke: () => {
             delete local[key];
             consentChanged.fire({ [key]: {} });
@@ -177,6 +181,7 @@ for (const [description, options, tab] of [
 }
 
 test("one click checks, captures and uploads once, then opens compact partial results", async t => {
+    const debug = t.mock.method(console, "debug", () => {});
     const reply = Promise.withResolvers();
     const app = await worker(t, { request: () => reply.promise });
     app.click({ ...source, url: origin + "/practice/another?topic=arrays#lesson" });
@@ -193,11 +198,18 @@ test("one click checks, captures and uploads once, then opens compact partial re
         { modelId: "deepseek", state: "error", message: "Unavailable." }
     ] }));
     await until(() => app.delivered.length === 1);
-    assert.ok(app.popup);
-    app.closePopup();
-    await until(() => !app.popup);
+    assert.equal(app.popup, "");
     assert.deepEqual(app.delivered[0].map(result => result.state), ["success", "error"]);
     assert.deepEqual(Object.keys(app.session), [AUTH_CONFIG.STORAGE_KEY]);
+    assert.equal(app.alarms.size, 0);
+    assert.deepEqual(debug.mock.calls.map(call => call.arguments), [
+        ["[Snapzivex] Extension icon clicked"],
+        ["[Snapzivex] Test origin validated"],
+        ["[Snapzivex] Screenshot captured"],
+        ["[Snapzivex] Backend request started"],
+        ["[Snapzivex] Extension icon clicked"],
+        ["[Snapzivex] Results saved"]
+    ]);
 });
 
 test("a page that becomes sensitive during capture never uploads the image", async t => {
@@ -227,12 +239,25 @@ test("a rejected automatic popup falls back to one toolbar click without a new t
     assert.equal(JSON.stringify(app.session).includes(screenshot), false);
     assert.equal((await app.displayPopup()).results.length, 2);
     assert.equal((await app.claim(path)).results, undefined);
-    app.closePopup();
-    await until(() => !app.popup);
+    assert.equal(app.popup, "");
     assert.equal(app.requestLog.length, 1);
 });
 
-for (const operation of ["navigate", "switchTab", "revoke"]) {
+test("an unopened result is erased when its alarm expires", async t => {
+    const app = await worker(t, { popupFails: true });
+    app.click();
+    await until(() => app.badge === "OK");
+    const path = app.popup;
+    const [[name, { when }]] = app.alarms;
+    t.mock.method(Date, "now", () => when + 1);
+    app.expire(name);
+    await until(() => !app.popup && app.badge === "");
+    assert.equal((await app.claim(path)).results, undefined);
+    assert.deepEqual(Object.keys(app.session), [AUTH_CONFIG.STORAGE_KEY]);
+    assert.equal(app.alarms.size, 0);
+});
+
+for (const operation of ["navigate", "switchTab", "revoke", "disconnect"]) {
     test(operation + " cancels an in-flight analysis", async t => {
         let aborted = false;
         const app = await worker(t, {
@@ -251,14 +276,20 @@ for (const operation of ["navigate", "switchTab", "revoke"]) {
     });
 }
 
-test("a rejected token is reported in the compact results", async t => {
-    const app = await worker(t, { request: () => new Response(null, { status: 401 }) });
-    app.click();
-    await until(() => app.delivered.length === 1);
-    assert.ok(app.delivered[0].every(result => result.state === "error" && result.message.includes("Connect the backend")));
-    app.closePopup();
-    await until(() => !app.popup);
-});
+for (const [status, message] of [
+    [401, "Connect the backend"],
+    [413, "size limit"],
+    [429, "Too many requests"],
+    [200, "incomplete or invalid provider results"]
+]) {
+    test(`backend status ${status} with no results is reported in the compact popup`, async t => {
+        const app = await worker(t, { request: () => Response.json({}, { status }) });
+        app.click();
+        await until(() => app.delivered.length === 1);
+        assert.ok(app.delivered[0].every(result => result.state === "error" && result.message.includes(message)));
+        assert.equal(app.popup, "");
+    });
+}
 
 test("the API deadline covers the response body", async t => {
     const deadline = new AbortController();
@@ -273,8 +304,8 @@ test("the API deadline covers the response body", async t => {
     }));
     globalThis.chrome = { storage: { session: { get: async () => ({}) } } };
     t.after(() => { delete globalThis.chrome; });
-    const response = apiRequest("/health");
+    const response = apiRequest("/health", { accessToken: token });
     await bodyStarted.promise;
     deadline.abort(new DOMException("Timed out", "TimeoutError"));
-    await assert.rejects(response, /API request timed out/);
+    await assert.rejects(response, /backend request timed out/);
 });
