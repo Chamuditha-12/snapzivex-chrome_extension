@@ -1,4 +1,5 @@
 import { json, Router } from "express";
+import { logDevelopmentEvent } from "../services/development-log.js";
 
 import {
     analyze
@@ -13,6 +14,10 @@ const router = Router();
 router.post(
     "/analyze",
     requireAuthentication,
+    (request, response, next) => {
+        logDevelopmentEvent("Backend request received");
+        next();
+    },
     json({ limit: "6mb" }),
     analyze
 );
