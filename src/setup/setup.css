@@ -88,7 +88,7 @@ button:focus-visible {
 }
 
 .auth-settings input,
-#approved-test-pages {
+#approved-test-origins {
     width: 100%;
     box-sizing: border-box;
     padding: 12px;
@@ -99,11 +99,11 @@ button:focus-visible {
     font: inherit;
 }
 
-#approved-test-pages {
+#approved-test-origins {
     resize: vertical;
 }
 
-#test-pages-help {
+#test-origins-help {
     margin: 0;
     font-size: var(--font-size-small);
     color: var(--color-text-secondary);
