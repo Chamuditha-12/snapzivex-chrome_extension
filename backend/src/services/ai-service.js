@@ -1,6 +1,7 @@
 import {
     AI_PROVIDERS
 } from "../providers/provider-registry.js";
+import { logDevelopmentEvent } from "./development-log.js";
 
 const providerErrors = {
     400: "The provider rejected the request. Check the model and image settings.",
@@ -16,12 +17,13 @@ async function executeProvider(provider, text, image, signal) {
         return {
             modelId: provider.id,
             state: "skipped",
-            message: "The configured model does not support screenshot input."
+            message: "Set a supported screenshot model in the backend configuration."
         };
     }
 
     try {
         const message = await provider.analyze(text, image, signal);
+        logDevelopmentEvent(`${provider.name} response received (${provider.mockMode ? "mock" : "live"})`);
 
         return {
             modelId: provider.id,
@@ -34,7 +36,8 @@ async function executeProvider(provider, text, image, signal) {
         let message = Object.hasOwn(providerErrors, status)
             ? providerErrors[status]
             : "Unable to retrieve an AI response.";
-        if (signal?.reason?.name === "TimeoutError" || error?.name === "APIConnectionTimeoutError") {
+        if (status === 408 || status === 504 || signal?.reason?.name === "TimeoutError" ||
+            error?.name === "APIConnectionTimeoutError") {
             message = "The provider timed out. Try again.";
         } else if (status === 400 && /credit balance is too low/i.test(error.message)) {
             message = providerErrors[402];
