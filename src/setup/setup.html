@@ -35,7 +35,7 @@
     <h2>Screenshot privacy</h2>
 
     <p>
-        Clicking the Snapzivex icon captures the visible tab on an approved test page.
+        Clicking the Snapzivex icon captures the visible tab on an approved test origin.
         In live mode that click sends the screenshot through your local backend for analysis.
     </p>
 
@@ -50,7 +50,7 @@
     </ul>
 
     <p>
-        Approve only test pages containing material you have permission to share.
+        Approve only test origins you have permission to use.
         Check the visible page before clicking. Keep passwords, personal information
         and confidential content off approved pages.
     </p>
@@ -66,21 +66,21 @@
 
 </section>
 
-        <label for="approved-test-pages">Approved test page URLs</label>
+        <label for="approved-test-origins">Approved test origins</label>
         <textarea
-            id="approved-test-pages"
+            id="approved-test-origins"
             rows="3"
             spellcheck="false"
             autocomplete="off"
-            aria-describedby="test-pages-help"
+            aria-describedby="test-origins-help"
         ></textarea>
-        <p id="test-pages-help">
-            Enter one exact URL per line. Use HTTPS or a local test server.
-            Add each approved path separately. URLs with queries or fragments are ineligible.
+        <p id="test-origins-help">
+            Enter one HTTPS or loopback origin per line, for example https://ugvle.ucsc.cmb.ac.lk/.
+            Approval covers paths, queries and fragments on that origin. Click only on authorized dummy practice pages.
         </p>
 
         <button id="allow-button">
-            Approve pages and allow sharing
+            Approve origins and allow sharing
         </button>
 
         <button id="decline-button">
