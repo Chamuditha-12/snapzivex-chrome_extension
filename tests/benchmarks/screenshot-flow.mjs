@@ -237,6 +237,15 @@ try {
  await evaluate(setup, `
    document.querySelector("#approved-test-origins").value = ${JSON.stringify(lmsOrigin)};
    document.querySelector("#allow-button").click();
+ `);
+ await until(() => evaluate(setup, 'document.querySelector("#setup-status").textContent.includes("approvals saved")'));
+ if (!live) {
+  step = 'show a missing session token in the popup before capture';
+  await expectNotice(learningPage, lesson, 'No backend token is saved', true);
+  assert.equal(analysisCount, 0);
+ }
+ step = 'authenticate through setup';
+ await evaluate(setup, `
    document.querySelector("#backend-token").value = ${JSON.stringify(token)};
    document.querySelector("#connect-backend").click();
  `);
@@ -257,12 +266,12 @@ try {
  assert.equal(analysisCount, 0);
  await send('Target.activateTarget', { targetId: learningPage });
 
- async function waitForPopup() {
+ async function waitForPopup(ready = 'document.querySelectorAll(".ai-card[data-state]").length === 2') {
   return until(async () => {
    const views = (await getTargets()).filter(item => item.type === 'page' &&
     item.url.startsWith(prefix + 'src/popup/popup.html?results='));
    for (const view of views) {
-    if (await evaluate(view.targetId, 'document.querySelectorAll(".ai-card[data-state]").length === 2').catch(() => false)) {
+    if (await evaluate(view.targetId, ready).catch(() => false)) {
      return view;
     }
    }
@@ -285,6 +294,24 @@ try {
    throw new Error("Results did not appear. Requests " + analysisCount + ", toolbar " +
     JSON.stringify(status) + ", targets " + JSON.stringify(extensionTargets));
   });
+ }
+
+ async function expectNotice(target, url, message, settings = false) {
+  await clickToolbar(target, url);
+  const popup = await waitForPopup(`document.querySelector("#analysis-status")?.textContent.includes(${JSON.stringify(message)})`);
+  assert.deepEqual(await evaluate(popup.targetId, `[
+   document.querySelectorAll(".ai-card").length,
+   document.querySelector(".status-indicator").dataset.state,
+   !document.querySelector("#open-settings").hidden
+  ]`), [0, 'error', settings]);
+  assert.ok(await evaluate(worker.targetId, `(async () => {
+   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+   return (await chrome.action.getBadgeText({ tabId: tab.id })) === "" &&
+    (await chrome.action.getPopup({ tabId: tab.id })) === "";
+  })()`));
+  await evaluate(popup.targetId, 'window.close()').catch(() => {});
+  await send('Target.closeTarget', { targetId: popup.targetId }).catch(() => {});
+  await until(async () => !(await getTargets()).some(t => t.targetId === popup.targetId));
  }
 
  step = 'measure one-click analysis';
@@ -407,7 +434,10 @@ try {
   await send('Target.detachFromTarget', { sessionId: extensionSession });
 
   step = 'expire an unopened result through the Chrome alarm';
-  await evaluate(worker.targetId, 'chrome.action.openPopup = () => Promise.reject(new Error("Simulated popup refusal"))');
+  await evaluate(worker.targetId, `
+   globalThis.originalOpenPopup = chrome.action.openPopup;
+   chrome.action.openPopup = () => Promise.reject(new Error("Simulated popup refusal"));
+  `);
   await clickToolbar(learningPage, lesson);
   await until(() => evaluate(worker.targetId, `(async () => {
    const { pendingAnalysisResults: pending } = await chrome.storage.session.get("pendingAnalysisResults");
@@ -425,30 +455,27 @@ try {
    return !pending && !(await chrome.action.getPopup({ tabId: ${expiredTab} })) &&
     !(await chrome.action.getBadgeText({ tabId: ${expiredTab} }));
   })()`));
+  await evaluate(worker.targetId, 'chrome.action.openPopup = globalThis.originalOpenPopup; delete globalThis.originalOpenPopup');
  }
 
- for (const blocked of [sensitive, privateRoute, address + "/unapproved"]) {
+ for (const [blocked, message, settings] of [
+  [sensitive, 'editable fields or embedded content'],
+  [privateRoute, 'LMS section may contain private information'],
+  [address + '/unapproved', 'origin is unapproved', true]
+ ]) {
   step = 'check blocking for ' + new URL(blocked).pathname;
   const sameOrigin = blocked.startsWith(lmsOrigin);
   if (sameOrigin) await navigateLesson(blocked);
   const target = sameOrigin ? learningPage : await create(blocked);
-  await send('Target.activateTarget', { targetId: target });
-  await evaluate(worker.targetId, `(async () => {
-   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-   await chrome.action.setBadgeText({ tabId: tab.id, text: "" });
-  })()`);
-  await clickToolbar(target, blocked);
-  await until(() => evaluate(worker.targetId, `(async () => {
-   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-   return (await chrome.action.getBadgeText({tabId:tab.id})) === "!";
-  })()`));
+  await expectNotice(target, blocked, message, settings);
   assert.equal(analysisCount, practicePages.length + (live ? 0 : 2));
   assert.ok(!(await getTargets()).some(t => t.url.startsWith(prefix + 'src/popup/popup.html?results=')));
   if (!sameOrigin) await send('Target.closeTarget', { targetId: target });
  }
  console.log(JSON.stringify({ qualityOverride: comparisonQuality, measurements, requestBytes, requestTimings,
   approvedCaptures: analysisCount, automaticPopups: practicePages.length, manualPopupsAfterWorkerStop: Number(!live),
-  unopenedResultsExpired: Number(!live), blockedPages: 3, normalAnalysisOpenedTabs: 0 }));
+  unopenedResultsExpired: Number(!live), blockedPageNotices: 3, missingSessionTokenNotices: Number(!live),
+  normalAnalysisOpenedTabs: 0 }));
  step = 'measure card construction and motion';
  const cards = await create(prefix+'src/popup/popup.html?results=tab');
  await until(() => evaluate(cards, 'Boolean(document.querySelector(".theme-toggle"))'));
