@@ -4,6 +4,7 @@ import { createAICard } from "../components/ai-card/ai-card.js";
 import { createThemeToggle } from "../components/theme-toggle/theme-toggle.js";
 import { getPopupContent } from "../services/result-service.js";
 import { initializeTheme } from "../services/theme-service.js";
+import { recordStage } from "../utils/diagnostics.js";
 
 const statusText = document.getElementById("analysis-status");
 const indicator = document.querySelector(".status-indicator");
@@ -13,7 +14,7 @@ function setStatus(message, state) {
     indicator.dataset.state = state;
 }
 
-async function showResults(id) {
+async function showResults(id, openedAt) {
     const content = id ? await getPopupContent(id) : undefined;
     if (content?.notice) {
         setStatus(content.notice, "error");
@@ -28,11 +29,12 @@ async function showResults(id) {
                 }
             });
         }
-        console.debug("[Snapzivex] Popup opened");
+        recordStage(id, "POPUP_OPENED", content.savedAt ?? openedAt);
         return;
     }
     const results = content?.results ?? [];
     if (results.length === 0) {
+        recordStage(id, "POPUP_OPENED", openedAt, { code: "popupMissing" });
         setStatus(id ? "Results expired or already opened. Click the toolbar icon to try again." :
             "No analysis results", id ? "warning" : "idle");
         return;
@@ -43,7 +45,7 @@ async function showResults(id) {
     ));
     const modelList = document.getElementById("ai-models");
     modelList.replaceChildren(...cards);
-    console.debug("[Snapzivex] Popup opened");
+    recordStage(id, "POPUP_OPENED", content.savedAt ?? openedAt);
     window.addEventListener("pagehide", () => {
         modelList.replaceChildren();
         setStatus("No analysis results", "idle");
@@ -62,14 +64,20 @@ async function showResults(id) {
 }
 
 async function initializePopup() {
+    const openedAt = Date.now();
+    const id = new URLSearchParams(location.search).get("results");
     try {
         initializeTheme();
         document.getElementById("theme-toggle-container").replaceChildren(createThemeToggle());
     } catch {
         console.debug("[Snapzivex] Saved theme unavailable");
     }
-    const id = new URLSearchParams(location.search).get("results");
-    await showResults(id);
+    try {
+        await showResults(id, openedAt);
+    } catch {
+        recordStage(id, "POPUP_OPENED", openedAt, { code: "popupRender" });
+        setStatus("Unable to read analysis results. Close this popup and try again.", "error");
+    }
 }
 
-initializePopup().catch(() => setStatus("Unable to read analysis results. Close this popup and try again.", "error"));
+initializePopup();
