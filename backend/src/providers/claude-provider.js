@@ -39,6 +39,7 @@ export const claudeProvider = {
 
     name: "Claude",
 
+    mockMode,
     supportsImages: mockMode || visionModel.test(ENV.CLAUDE_MODEL),
 
     async analyze(text, image, signal) {
