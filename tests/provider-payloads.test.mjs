@@ -9,11 +9,15 @@ test("live SDK adapters send images concurrently in each provider's format", { t
         CLAUDE_API_KEY: "synthetic-test-key",
         DEEPSEEK_API_KEY: "synthetic-test-key",
         CLAUDE_MODEL: "claude-haiku-5-5",
-        DEEPSEEK_MODEL: "deepseek-flash"
+        DEEPSEEK_MODEL: "deepseek-flash",
+        SNAPZIVEX_DEV_LOGS: "1"
     });
 
     const calls = new Map();
     const bothStarted = Promise.withResolvers();
+    const debug = t.mock.method(console, "debug", () => {});
+    const errors = t.mock.method(console, "error", () => {});
+    let failProviders = false;
     const signedUpstreams = new Set([
         "https://api.anthropic.com/v1/messages",
         "https://api.deepseek.com/chat/completions"
@@ -25,6 +29,9 @@ test("live SDK adapters send images concurrently in each provider's format", { t
         if (calls.size === signedUpstreams.size) bothStarted.resolve();
         await bothStarted.promise;
         const claude = url.includes("anthropic");
+        if (failProviders) {
+            return Response.json({ error: { message: "Synthetic upstream detail" } }, { status: claude ? 401 : 504 });
+        }
         return Response.json(claude ? {
             content: [{ type: "text", text: "Claude answer." }]
         } : {
@@ -43,4 +50,17 @@ test("live SDK adapters send images concurrently in each provider's format", { t
     assert.deepEqual(calls.get("https://api.deepseek.com/chat/completions").messages[1].content[1], {
         type: "image_url", image_url: { url: dataUrl }
     });
+    assert.deepEqual(debug.mock.calls.map(call => call.arguments[0]).sort(), [
+        "[Snapzivex] Claude response received (live)",
+        "[Snapzivex] DeepSeek response received (live)"
+    ]);
+
+    failProviders = true;
+    const failed = await analyzeInput("Describe the test image.", { mediaType: "image/jpeg", data, dataUrl });
+    assert.match(failed[0].message, /rejected the API key/);
+    assert.match(failed[1].message, /provider timed out/i);
+    assert.deepEqual(errors.mock.calls.map(call => call.arguments[0]).sort(), [
+        "Claude request failed (HTTP 401).",
+        "DeepSeek request failed (HTTP 504)."
+    ]);
 });
