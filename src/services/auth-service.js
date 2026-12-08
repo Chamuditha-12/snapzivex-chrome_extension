@@ -1,6 +1,6 @@
 import { AUTH_CONFIG } from "../config/auth-config.js";
 
-export async function saveAccessToken(token) {
+export function normalizeAccessToken(token) {
     if (
         typeof token !== "string" ||
         !/^[a-f0-9]{64}$/i.test(token.trim())
@@ -8,9 +8,11 @@ export async function saveAccessToken(token) {
         throw new Error("Invalid access token.");
     }
 
-    await chrome.storage.session.set({
-        [AUTH_CONFIG.STORAGE_KEY]: token.trim()
-    });
+    return token.trim();
+}
+
+export async function saveAccessToken(token) {
+    await chrome.storage.session.set({ [AUTH_CONFIG.STORAGE_KEY]: normalizeAccessToken(token) });
 }
 
 export async function getAccessToken() {
