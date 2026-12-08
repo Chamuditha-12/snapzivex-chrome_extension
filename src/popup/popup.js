@@ -16,7 +16,8 @@ function setStatus(message, state) {
 async function showResults(id) {
     const results = id ? await getResults(id) : [];
     if (results.length === 0) {
-        setStatus("No analysis results", "idle");
+        setStatus(id ? "Results expired or already opened. Click the toolbar icon to try again." :
+            "No analysis results", id ? "warning" : "idle");
         return;
     }
 
@@ -53,4 +54,4 @@ async function initializePopup() {
     await showResults(id);
 }
 
-initializePopup().catch(() => setStatus("Unable to open Snapzivex.", "error"));
+initializePopup().catch(() => setStatus("Unable to read analysis results. Close this popup and try again.", "error"));
