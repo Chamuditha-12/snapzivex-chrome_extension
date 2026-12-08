@@ -14,18 +14,16 @@ export const ENV = Object.freeze({
     BACKEND_ACCESS_TOKEN:
     process.env.BACKEND_ACCESS_TOKEN || "",
 
-    CLAUDE_MOCK_MODE:
-    process.env.CLAUDE_MOCK_MODE !== "false",
+    CLAUDE_MOCK_MODE: (process.env.CLAUDE_MOCK_MODE ?? "false") !== "false",
 
-    DEEPSEEK_MOCK_MODE:
-    process.env.DEEPSEEK_MOCK_MODE !== "false",
+    DEEPSEEK_MOCK_MODE: (process.env.DEEPSEEK_MOCK_MODE ?? "false") !== "false",
 
     AI_MOCK_MODE: process.env.AI_MOCK_MODE !== "false",
 
     CLAUDE_API_KEY: process.env.CLAUDE_API_KEY || "",
     CLAUDE_BASE_URL: "https://api.anthropic.com",
 
-    CLAUDE_MODEL: process.env.CLAUDE_MODEL || "",
+    CLAUDE_MODEL: process.env.CLAUDE_MODEL || "claude-haiku-5-5",
 
     DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY || "",
 
