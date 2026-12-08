@@ -6,8 +6,8 @@ export function getResultsPath(id, tabId) {
     return APP_CONFIG.POPUP_PATH + "?" + new URLSearchParams({ results: id, tab: tabId });
 }
 
-export async function getResults(id) {
+export async function getPopupContent(id) {
     const response = await chrome.runtime.sendMessage({ action: TAKE_RESULTS, id });
     if (response?.error) throw new Error("Unable to retrieve results.");
-    return response?.results ?? [];
+    return response?.content;
 }
