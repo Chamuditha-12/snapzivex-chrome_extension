@@ -30,7 +30,14 @@ app.get("/health", requireAuthentication, (request, response) => {
 
 app.use("/api", analysisRoutes);
 
-export const server = app.listen(ENV.PORT, ENV.HOST, () => {
+export const server = app.listen(ENV.PORT, ENV.HOST, error => {
+    if (error) {
+        console.error(error.code === "EADDRINUSE"
+            ? `Snapzivex API could not start because port ${ENV.PORT} is already in use.`
+            : "Snapzivex API could not listen. Check HOST and PORT.");
+        process.exitCode = 1;
+        return;
+    }
     console.log(
         `Snapzivex API running at http://${ENV.HOST}:${server.address().port}`
     );
