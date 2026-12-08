@@ -17,7 +17,7 @@ test("live SDK adapters send images concurrently in each provider's format", { t
     const bothStarted = Promise.withResolvers();
     const debug = t.mock.method(console, "debug", () => {});
     const errors = t.mock.method(console, "error", () => {});
-    let failProviders = false;
+    let failureMode;
     const signedUpstreams = new Set([
         "https://api.anthropic.com/v1/messages",
         "https://api.deepseek.com/chat/completions"
@@ -29,7 +29,8 @@ test("live SDK adapters send images concurrently in each provider's format", { t
         if (calls.size === signedUpstreams.size) bothStarted.resolve();
         await bothStarted.promise;
         const claude = url.includes("anthropic");
-        if (failProviders) {
+        if (failureMode === "transport") throw new TypeError("Synthetic network detail");
+        if (failureMode === "http") {
             return Response.json({ error: { message: "Synthetic upstream detail" } }, { status: claude ? 401 : 504 });
         }
         return Response.json(claude ? {
@@ -55,12 +56,20 @@ test("live SDK adapters send images concurrently in each provider's format", { t
         "[Snapzivex] DeepSeek response received (live)"
     ]);
 
-    failProviders = true;
+    failureMode = "http";
     const failed = await analyzeInput("Describe the test image.", { mediaType: "image/jpeg", data, dataUrl });
     assert.match(failed[0].message, /rejected the API key/);
     assert.match(failed[1].message, /provider timed out/i);
     assert.deepEqual(errors.mock.calls.map(call => call.arguments[0]).sort(), [
         "Claude request failed (HTTP 401).",
         "DeepSeek request failed (HTTP 504)."
+    ]);
+
+    failureMode = "transport";
+    const disconnected = await analyzeInput("Describe the test image.", { mediaType: "image/jpeg", data, dataUrl });
+    assert.ok(disconnected.every(result => result.state === "error" && /could not reach this AI provider/.test(result.message)));
+    assert.deepEqual(errors.mock.calls.slice(2).map(call => call.arguments[0]).sort(), [
+        "Claude request failed (connection failed).",
+        "DeepSeek request failed (connection failed)."
     ]);
 });
