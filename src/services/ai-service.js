@@ -1,9 +1,13 @@
 import { API_CONFIG } from "../config/api-config.js";
 
-import { apiRequest } from "./api-client.js";
+import { AI_MODELS } from "../config/ai-models.js";
+import { RESPONSE_STATES } from "../config/response-states.js";
+import { apiRequest, BackendRequestError } from "./api-client.js";
 
-export async function checkBackendHealth() {
-    return apiRequest(API_CONFIG.ENDPOINTS.HEALTH);
+const resultStates = [RESPONSE_STATES.SUCCESS, RESPONSE_STATES.ERROR, RESPONSE_STATES.SKIPPED];
+
+export async function checkBackendHealth(accessToken) {
+    return apiRequest(API_CONFIG.ENDPOINTS.HEALTH, { accessToken });
 }
 
 export async function analyzeScreenshot(screenshot, signal) {
@@ -18,9 +22,12 @@ export async function analyzeScreenshot(screenshot, signal) {
         }
     );
 
-    if (!Array.isArray(response.results)) {
-        throw new Error("Invalid backend response.");
+    const results = response?.results;
+    if (!Array.isArray(results) || results.length !== AI_MODELS.length ||
+        !AI_MODELS.every(({ id }) => results.some(item => item?.modelId === id &&
+            resultStates.includes(item.state) && typeof item.message === "string"))) {
+        throw new BackendRequestError("The backend returned incomplete or invalid provider results.");
     }
 
-    return response.results;
+    return results;
 }
