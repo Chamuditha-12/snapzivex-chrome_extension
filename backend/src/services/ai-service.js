@@ -2,6 +2,15 @@ import {
     AI_PROVIDERS
 } from "../providers/provider-registry.js";
 
+const providerErrors = {
+    400: "The provider rejected the request. Check the model and image settings.",
+    401: "The provider rejected the API key. Check the backend configuration.",
+    402: "The provider requires available API credit.",
+    403: "The provider denied access. Check the API key and model permissions.",
+    404: "The configured model is unavailable. Check its ID and your access.",
+    429: "The provider reached a rate or usage limit. Try again later."
+};
+
 async function executeProvider(provider, text, image, signal) {
     if (image && !provider.supportsImages) {
         return {
@@ -22,6 +31,14 @@ async function executeProvider(provider, text, image, signal) {
 
     } catch (error) {
         const status = error?.status;
+        let message = Object.hasOwn(providerErrors, status)
+            ? providerErrors[status]
+            : "Unable to retrieve an AI response.";
+        if (signal?.reason?.name === "TimeoutError" || error?.name === "APIConnectionTimeoutError") {
+            message = "The provider timed out. Try again.";
+        } else if (status === 400 && /credit balance is too low/i.test(error.message)) {
+            message = providerErrors[402];
+        }
         const suffix = Number.isInteger(status) && status >= 400 && status <= 599
             ? ` (HTTP ${status})`
             : "";
@@ -32,7 +49,7 @@ async function executeProvider(provider, text, image, signal) {
         return {
             modelId: provider.id,
             state: "error",
-            message: "Unable to retrieve an AI response."
+            message
         };
     }
 }
