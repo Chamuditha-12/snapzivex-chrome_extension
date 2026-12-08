@@ -12,8 +12,20 @@ const providerErrors = {
     429: "The provider reached a rate or usage limit. Try again later."
 };
 
-async function executeProvider(provider, text, image, signal) {
+const providerFailureCodes = {
+    401: "providerAuth",
+    402: "providerCredit",
+    403: "providerAuth",
+    404: "providerModel",
+    429: "providerRate"
+};
+
+async function executeProvider(provider, text, image, signal, requestId) {
+    const stage = provider.id === "claude" ? "CLAUDE_ANALYSIS_COMPLETED" : "DEEPSEEK_ANALYSIS_COMPLETED";
+    const mode = provider.mockMode ? "mock" : "live";
+    const startedAt = Date.now();
     if (image && !provider.supportsImages) {
+        logDevelopmentEvent(requestId, stage, startedAt, { code: "providerModel", mode });
         return {
             modelId: provider.id,
             state: "skipped",
@@ -23,11 +35,12 @@ async function executeProvider(provider, text, image, signal) {
 
     try {
         const message = await provider.analyze(text, image, signal);
-        logDevelopmentEvent(`${provider.name} response received (${provider.mockMode ? "mock" : "live"})`);
+        logDevelopmentEvent(requestId, stage, startedAt, { mode });
 
         return {
             modelId: provider.id,
             state: "success",
+            mode,
             message
         };
 
@@ -40,13 +53,19 @@ async function executeProvider(provider, text, image, signal) {
         let message = Object.hasOwn(providerErrors, status)
             ? providerErrors[status]
             : "Unable to retrieve an AI response.";
+        let code = providerFailureCodes[status] ?? "providerRequest";
         if (timedOut) {
             message = "The provider timed out. Try again.";
+            code = "providerTimeout";
         } else if (connectionFailed) {
             message = "The backend could not reach this AI provider. Check the backend network connection and try again.";
+            code = "providerConnection";
         } else if (status === 400 && /credit balance is too low/i.test(error.message)) {
             message = providerErrors[402];
+            code = "providerCredit";
         }
+        if (signal?.reason?.name === "AbortError") code = "cancelled";
+        logDevelopmentEvent(requestId, stage, startedAt, { code, httpStatus: status, mode });
         const suffix = Number.isInteger(status) && status >= 400 && status <= 599
             ? ` (HTTP ${status})`
             : timedOut ? " (timeout)" : connectionFailed ? " (connection failed)" : "";
@@ -62,10 +81,10 @@ async function executeProvider(provider, text, image, signal) {
     }
 }
 
-export async function analyzeInput(text, image = null, signal) {
+export async function analyzeInput(text, image = null, signal, requestId = crypto.randomUUID()) {
     return Promise.all(
         AI_PROVIDERS.map(
-            provider => executeProvider(provider, text, image, signal)
+            provider => executeProvider(provider, text, image, signal, requestId)
         )
     );
 }
