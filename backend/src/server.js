@@ -6,7 +6,7 @@ import {
     ENV
 } from "./config/env.js";
 
-import analysisRoutes from "./routes/analysis-routes.js";
+import analysisRoutes, { startAnalysisTrace } from "./routes/analysis-routes.js";
 import { requireAuthentication } from "./middleware/auth-middleware.js";
 
 const app = express();
@@ -14,6 +14,7 @@ const app = express();
 app.disable("x-powered-by");
 
 app.use(helmet());
+app.post("/api/analyze", startAnalysisTrace);
 
 app.use(rateLimit({
     windowMs: 60 * 1000,
