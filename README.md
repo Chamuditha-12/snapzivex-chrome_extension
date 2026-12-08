@@ -69,6 +69,10 @@ For live analysis, put your authorized provider keys only in `backend/.env`. Set
 
 Run `npm --prefix backend test` for automated checks and `node tests/benchmarks/screenshot-flow.mjs` for an isolated Chrome run. The browser test intercepts the LMS origin with synthetic pages and uses mock providers by default. Set `SNAPZIVEX_BENCH_LIVE=1` in the shell to send one synthetic page capture through the configured live providers.
 
+Set `SNAPZIVEX_DEV_LOGS=1` in `backend/.env` and restart the backend to see request and provider progress in its terminal. The provider log identifies mock and live completions. In `chrome://extensions`, open Snapzivex's service worker inspector and enable **Verbose** in its Console to see toolbar, capture, upload, and result storage events. Inspect the open popup to see its render event. Stage logs contain no request bodies, URLs, tokens, screenshots, or generated answers.
+
+For a manual smoke test, keep mock mode enabled and pin Snapzivex to the toolbar. Open an authorized synthetic practice page and click the icon once. The two provider cards should appear after processing. Close the popup, navigate to another approved practice page, and click again. Confirm that setup stays closed. If Chrome leaves an **OK** badge, click it to read the saved results.
+
 ## Privacy
 
 Screenshot processing requires informed user consent.
