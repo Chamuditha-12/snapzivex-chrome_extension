@@ -60,12 +60,14 @@ snapzivex/
 1. Install the backend dependencies with `npm --prefix backend ci`.
 2. Configure the ignored `backend/.env` using `backend/.env.example` as a template and run `npm --prefix backend start`.
 3. Load this repository as an unpacked extension in `chrome://extensions`.
-4. In Snapzivex options, add the exact URLs of test pages you have permission to share, approve screenshot sharing, and connect using the backend access token.
-5. On an approved page, click the toolbar icon. The compact results popup opens when analysis finishes. If Chrome blocks automatic opening, the **OK** badge lets you open the same result briefly.
+4. In Snapzivex options, enter `https://ugvle.ucsc.cmb.ac.lk/` and approve screenshot sharing for that origin. Use the backend access token from `backend/.env` to connect. Existing per-page approvals require a one-time re-approval because origin approval covers more pages.
+5. On an authorized practice page, click the toolbar icon. The compact results popup opens when analysis finishes. If Chrome blocks automatic opening, click the **OK** badge on the source tab within two minutes. Hover over **!** for failure details.
 
-Use dedicated test pages without credentials, confidential material, editable fields, or embedded frames. URL approvals apply to individual HTTPS pages or HTTP loopback pages. URLs with queries or fragments are ineligible.
+Origin approval covers all paths, query strings and fragments on the same scheme, host and port. HTTPS and HTTP loopback origins are eligible. Use only authorized dummy practice pages. Snapzivex blocks common private LMS routes, editable fields and embedded frames. An ordinary page can still display private text, so check the visible page before clicking.
 
-For live analysis, put your authorized replacement provider keys only in `backend/.env`. Set `AI_MOCK_MODE=false`, `CLAUDE_MOCK_MODE=false`, and `DEEPSEEK_MOCK_MODE=false`, and configure an image-capable Claude model and `deepseek-flash`. Restart the backend to apply the settings. Keep mock mode enabled for tests.
+For live analysis, put your authorized provider keys only in `backend/.env`. Set `AI_MOCK_MODE=false` and set any existing `CLAUDE_MOCK_MODE` and `DEEPSEEK_MOCK_MODE` entries to `false`. Use `CLAUDE_MODEL=claude-haiku-5-5` and `DEEPSEEK_MODEL=deepseek-flash` for screenshot analysis. Restart the backend to apply the settings. Set `AI_MOCK_MODE=true` to mock both providers.
+
+Run `npm --prefix backend test` for automated checks and `node tests/benchmarks/screenshot-flow.mjs` for an isolated Chrome run. The browser test intercepts the LMS origin with synthetic pages and uses mock providers by default. Set `SNAPZIVEX_BENCH_LIVE=1` in the shell to send one synthetic page capture through the configured live providers.
 
 ## Privacy
 
