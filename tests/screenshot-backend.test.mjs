@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { afterEach, beforeEach, test } from "node:test";
+import { isDiagnosticId, REQUEST_ID_HEADER } from "../src/utils/diagnostics.js";
 
 const token = "b".repeat(64);
 Object.assign(process.env, {
@@ -60,6 +61,34 @@ test("authentication rejects the analysis before parsing the screenshot body", a
     const malformed = await request("/api/analyze", token, "{malformed");
     assert.equal(malformed.status, 400);
     assert.equal((await malformed.json()).message, "Unable to read analysis request.");
+});
+
+test("backend diagnostics retain valid request IDs through auth and rate-limit failures", async t => {
+    const debug = t.mock.method(console, "debug", () => {});
+    const previous = process.env.SNAPZIVEX_DEV_LOGS;
+    process.env.SNAPZIVEX_DEV_LOGS = "1";
+    t.after(() => {
+        if (previous === undefined) delete process.env.SNAPZIVEX_DEV_LOGS;
+        else process.env.SNAPZIVEX_DEV_LOGS = previous;
+    });
+    const send = requestId => fetch(origin + "/api/analyze", {
+        method: "POST",
+        headers: { [REQUEST_ID_HEADER]: requestId, "Content-Type": "application/json" },
+        body: "{malformed"
+    });
+    assert.equal((await send("private-invalid-id")).status, 401);
+    for (let i = 0; i < 9; i++) assert.equal((await request("/health")).status, 401);
+    const requestId = crypto.randomUUID();
+    assert.equal((await send(requestId)).status, 429);
+    const [authentication, limited] = debug.mock.calls.map(call =>
+        JSON.parse(call.arguments[0].slice("[Snapzivex] ".length)));
+    assert.ok(isDiagnosticId(authentication.requestId));
+    assert.equal(authentication.httpStatus, 401);
+    assert.equal(authentication.status, "FAIL");
+    assert.equal(limited.requestId, requestId);
+    assert.equal(limited.stage, "BACKEND_REQUEST_RECEIVED");
+    assert.equal(limited.httpStatus, 429);
+    assert.equal(limited.status, "FAIL");
 });
 
 test("the backend deadline returns timeout errors for both stalled providers", async t => {
