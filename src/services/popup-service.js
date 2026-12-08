@@ -1,6 +1,7 @@
 import { APP_CONFIG } from "../config/app-config.js";
 import { RESPONSE_STATES } from "../config/response-states.js";
 import { getResultsPath, TAKE_RESULTS } from "./result-service.js";
+import { isDiagnosticId, recordStage } from "../utils/diagnostics.js";
 
 const storageKey = "pendingAnalysisResults";
 const expiryAlarm = "expireAnalysisResults";
@@ -31,15 +32,17 @@ async function resetPopup(tabId, id) {
         const registered = await chrome.action.getPopup({ tabId });
         if (registered === path || registered === chrome.runtime.getURL(path)) {
             await chrome.action.setPopup({ tabId, popup: "" });
+            return true;
         }
     } catch {
         // Chrome removes tab-specific action settings when a tab closes.
     }
+    return false;
 }
 
 async function discard(pending) {
-    await chrome.storage.session.remove(storageKey);
     await resetPopup(pending.tabId, pending.id);
+    await chrome.storage.session.remove(storageKey);
     await Promise.allSettled([
         chrome.alarms.clear(expiryAlarm),
         setToolbarStatus(pending.tabId, "", "Snapzivex")
@@ -58,7 +61,7 @@ function sourceFromPopup(sender) {
     const url = new URL(sender.url);
     const id = url.searchParams.get("results");
     const tabId = Number(url.searchParams.get("tab"));
-    if (id && Number.isInteger(tabId) && tabId > 0 &&
+    if (isDiagnosticId(id) && Number.isInteger(tabId) && tabId > 0 &&
         url.href === chrome.runtime.getURL(getResultsPath(id, tabId))) {
         return { id, tabId };
     }
@@ -76,19 +79,25 @@ export async function takeResults(message, sender) {
     const source = sourceFromPopup(sender);
     if (!source || message.id !== source.id) return;
     return updatePending(async pending => {
-        if (pending?.id !== source.id || pending.tabId !== source.tabId) return;
+        if (pending?.id !== source.id || pending.tabId !== source.tabId) {
+            if (await resetPopup(source.tabId, source.id)) {
+                await setToolbarStatus(source.tabId, "", "Snapzivex");
+            }
+            return;
+        }
         const unexpired = pending.expiresAt > Date.now();
         await discard(pending);
-        if (unexpired) return pending.content ?? { results: pending.results };
+        if (unexpired) return { ...(pending.content ?? { results: pending.results }), savedAt: pending.savedAt };
     });
 }
 
-async function registerPopup({ tabId, id, content, results }) {
+async function registerPopup({ tabId, id, content, results, savedAt }) {
     const noAnswer = (content?.results ?? results)?.every(result => result.state !== RESPONSE_STATES.SUCCESS);
     const failure = content?.notice ?? (noAnswer ? "Analysis returned no AI answers." : undefined);
     try {
         await chrome.action.setPopup({ tabId, popup: getResultsPath(id, tabId) });
     } catch {
+        recordStage(id, "POPUP_OPENED", savedAt, { code: "popupRegistration" });
         const title = failure ?? "Snapzivex could not attach results.";
         await setToolbarStatus(tabId, "!", `${title} Click to try opening the popup again.`);
         return false;
@@ -98,49 +107,55 @@ async function registerPopup({ tabId, id, content, results }) {
     return true;
 }
 
-async function tryOpenPopup(tab, signal) {
+async function tryOpenPopup(tab, signal, { id, savedAt }) {
     try {
         const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
         if (!signal?.aborted && active?.id === tab.id && active.url === tab.url) {
             await chrome.action.openPopup({ windowId: tab.windowId });
+        } else {
+            recordStage(id, "POPUP_OPENED", savedAt, { code: signal?.aborted ? "cancelled" : "popupInactive" });
         }
     } catch {
-        console.debug("[Snapzivex] Automatic popup unavailable. Toolbar fallback ready.");
+        recordStage(id, "POPUP_OPENED", savedAt, { code: "popupAutomatic" });
     }
 }
 
 export async function retryPendingPopup(tab, signal) {
-    const registered = await updatePending(async pending => {
+    const attempt = await updatePending(async pending => {
         if (pending?.tabId !== tab.id || signal.aborted) return null;
         if (pending.expiresAt <= Date.now()) {
             await discard(pending);
             return null;
         }
-        return registerPopup(pending);
+        return { pending, registered: await registerPopup(pending) };
     });
-    if (registered) await tryOpenPopup(tab, signal);
-    return registered !== null;
+    if (attempt?.registered) await tryOpenPopup(tab, signal, attempt.pending);
+    return attempt !== null;
 }
 
-export async function openResultsPopup(tab, content, signal) {
-    const registered = await updatePending(async pending => {
+export async function openResultsPopup(tab, content, signal, requestId) {
+    const startedAt = Date.now();
+    const record = await updatePending(async pending => {
         if (signal.aborted) return false;
         if (pending) await discard(pending);
         if (signal.aborted) return false;
 
         const record = {
-            id: crypto.randomUUID(), tabId: tab.id, content,
+            id: requestId, tabId: tab.id, content, savedAt: Date.now(),
             expiresAt: Date.now() + APP_CONFIG.RESULT_FALLBACK_TIMEOUT
         };
         await chrome.alarms.create(expiryAlarm, { when: record.expiresAt });
         if (signal.aborted) return false;
         await chrome.storage.session.set({ [storageKey]: record });
-        console.debug("[Snapzivex] Results saved");
+        recordStage(requestId, "RESULTS_SAVED", startedAt);
         if (signal.aborted) {
             await discard(record);
             return false;
         }
-        return registerPopup(record);
+        return await registerPopup(record) ? record : null;
+    }).catch(error => {
+        recordStage(requestId, "RESULTS_SAVED", startedAt, { code: "storage" });
+        throw error;
     });
-    if (registered && !signal.aborted) await tryOpenPopup(tab, signal);
+    if (record && !signal.aborted) await tryOpenPopup(tab, signal, record);
 }
