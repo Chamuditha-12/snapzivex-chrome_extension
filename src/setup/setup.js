@@ -7,14 +7,14 @@ import { initializeAuthSettings } from "./auth-settings.js";
 initializeTheme();
 
 const status = document.getElementById("setup-status");
-const pages = document.getElementById("approved-test-pages");
+const origins = document.getElementById("approved-test-origins");
 const allow = document.getElementById("allow-button");
 
 async function loadConsent() {
     const consent = await getSharingConsent();
     if (isCurrentConsent(consent)) {
-        pages.value = consent.pages.join("\n");
-        status.textContent = "Screenshot sharing is enabled for these pages.";
+        origins.value = consent.origins.join("\n");
+        status.textContent = "Screenshot sharing is enabled for these origins.";
     }
 }
 
@@ -27,8 +27,9 @@ loadConsent().catch(() => {
 
 allow.addEventListener("click", async () => {
     try {
-        await grantSharingConsent(pages.value.split(/\r?\n/).map(page => page.trim()).filter(Boolean));
-        status.textContent = "Page approvals saved. Click the Snapzivex icon on one of these pages.";
+        await grantSharingConsent(origins.value.split(/\r?\n/).map(origin => origin.trim()).filter(Boolean));
+        await loadConsent();
+        status.textContent = "Origin approvals saved. Click the Snapzivex icon on an authorized practice page.";
     } catch (error) {
         status.textContent = error.message;
     }
@@ -37,7 +38,7 @@ allow.addEventListener("click", async () => {
 async function revoke() {
     try {
         await revokeSharingConsent();
-        pages.value = "";
+        origins.value = "";
         status.textContent = "Screenshot sharing is disabled.";
     } catch {
         status.textContent = "Unable to update screenshot sharing settings.";
