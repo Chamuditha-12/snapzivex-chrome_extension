@@ -1,76 +1,81 @@
-import { AI_MODELS } from "../config/ai-models.js";
 import { AUTH_CONFIG } from "../config/auth-config.js";
 import { PRIVACY_CONFIG } from "../config/privacy-config.js";
-import { RESPONSE_STATES } from "../config/response-states.js";
 import { analyzeScreenshot } from "../services/ai-service.js";
 import { BackendRequestError } from "../services/api-client.js";
 import { getAccessToken } from "../services/auth-service.js";
-import { captureVisibleTab } from "../services/capture-service.js";
+import { captureVisibleTab, ScreenshotCaptureError } from "../services/capture-service.js";
 import { getSharingConsent, isApprovedPage, isCurrentConsent } from "../services/consent-service.js";
 import {
     discardResults, expirePendingResults, openResultsPopup, retryPendingPopup, setToolbarStatus, takeResults
 } from "../services/popup-service.js";
 import { TAKE_RESULTS } from "../services/result-service.js";
-import { getSafeDocumentId } from "../services/test-page-service.js";
+import { inspectActiveTab } from "../services/test-page-service.js";
 
 let activeAnalysis;
-const unsafePageTitle = "Snapzivex: use a visible practice page without sensitive fields or embedded content";
-
-function errorResults(message) {
-    return AI_MODELS.map(model => ({
-        modelId: model.id,
-        state: RESPONSE_STATES.ERROR,
-        message
-    }));
-}
 
 async function analyzeTab(tab, signal) {
+    const showNotice = (notice, showSettings = false) => openResultsPopup(tab, { notice, showSettings }, signal);
     const consent = await getSharingConsent();
     if (!isCurrentConsent(consent)) {
-        if (!signal.aborted) await chrome.runtime.openOptionsPage();
+        if (signal.aborted) return;
+        try {
+            await chrome.runtime.openOptionsPage();
+        } catch {
+            await showNotice("Approve a test origin in Snapzivex settings before capturing.", true);
+        }
         return;
     }
-    if (tab.incognito || !isApprovedPage(consent, tab.url)) {
-        await setToolbarStatus(tab.id, "!", "Snapzivex: use an approved test origin outside incognito");
-        return;
+    if (tab.incognito) {
+        return showNotice("Screenshot capture is blocked in incognito. Use a regular Chrome window.");
+    }
+    if (!isApprovedPage(consent, tab.url)) {
+        return showNotice("This origin is unapproved. Open an approved synthetic practice page or review your settings.", true);
     }
     console.debug("[Snapzivex] Test origin validated");
     if (!await getAccessToken()) {
-        await setToolbarStatus(tab.id, "!", "Snapzivex: connect the backend in extension options");
-        return;
+        return showNotice("No backend token is saved for this Chrome session. Open settings to connect.", true);
     }
-    const documentId = await getSafeDocumentId(tab);
-    if (!documentId || signal.aborted) {
-        if (!signal.aborted) await setToolbarStatus(tab.id, "!", unsafePageTitle);
-        return;
-    }
+    const { documentId, notice } = await inspectActiveTab(tab);
+    if (!documentId) return showNotice(notice);
 
-    await setToolbarStatus(tab.id, "", "Snapzivex");
     let screenshot;
     try {
         signal.throwIfAborted();
         screenshot = await captureVisibleTab(tab.windowId);
         console.debug("[Snapzivex] Screenshot captured");
-    } catch {
-        await openResultsPopup(tab, errorResults("Screenshot capture failed. Keep the practice tab visible and try again."), signal);
-        return;
+    } catch (error) {
+        return showNotice(error instanceof ScreenshotCaptureError ? error.message : "Screenshot capture failed. Try again.");
     }
 
-    if (signal.aborted || await getSafeDocumentId(tab) !== documentId ||
-        !isApprovedPage(await getSharingConsent(), tab.url)) {
-        if (!signal.aborted) await setToolbarStatus(tab.id, "!", unsafePageTitle);
-        return;
+    if (signal.aborted) return;
+    const recheck = await inspectActiveTab(tab);
+    if (recheck.documentId !== documentId) {
+        return showNotice(recheck.notice ?? "The practice page reloaded during capture. Try again.");
+    }
+    if (!isApprovedPage(await getSharingConsent(), tab.url)) {
+        return showNotice("Screenshot approval changed during capture. Review Snapzivex settings.", true);
     }
 
     let results;
     try {
         results = await analyzeScreenshot(screenshot, signal);
     } catch (error) {
-        if (signal.aborted) return;
-        results = errorResults(error instanceof BackendRequestError ? error.message
-            : "Unable to complete the analysis. Try again.");
+        return showNotice(error instanceof BackendRequestError ? error.message
+            : "Unable to complete the analysis. Try again.", error instanceof BackendRequestError && error.status === 401);
     }
-    await openResultsPopup(tab, results, signal);
+    await openResultsPopup(tab, { results }, signal);
+}
+
+async function runAnalysis(tab, signal) {
+    if (await retryPendingPopup(tab, signal) || signal.aborted) return;
+    await setToolbarStatus(tab.id, "", "Snapzivex");
+    try {
+        await analyzeTab(tab, signal);
+    } catch {
+        if (!signal.aborted) {
+            await openResultsPopup(tab, { notice: "Snapzivex could not complete this request. Try again." }, signal);
+        }
+    }
 }
 
 chrome.action.onClicked.addListener(tab => {
@@ -80,11 +85,9 @@ chrome.action.onClicked.addListener(tab => {
     }
     const controller = new AbortController();
     activeAnalysis = { tab, controller };
-    retryPendingPopup(tab).then(retried => {
-        if (!retried && !controller.signal.aborted) return analyzeTab(tab, controller.signal);
-    }).catch(() => {
+    runAnalysis(tab, controller.signal).catch(() => {
         if (!controller.signal.aborted) {
-            return setToolbarStatus(tab.id, "!", "Snapzivex could not complete the request. Click to retry.");
+            return setToolbarStatus(tab.id, "!", "Snapzivex could not save or display this result. Reload the extension and try again.");
         }
     }).finally(() => {
         activeAnalysis = undefined;
@@ -94,7 +97,7 @@ chrome.action.onClicked.addListener(tab => {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.action !== TAKE_RESULTS) return false;
     takeResults(message, sender).then(
-        results => sendResponse({ results }),
+        content => sendResponse({ content }),
         () => sendResponse({ error: true })
     );
     return true;
