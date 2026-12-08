@@ -10,13 +10,21 @@ import {
 } from "../services/popup-service.js";
 import { TAKE_RESULTS } from "../services/result-service.js";
 import { inspectActiveTab } from "../services/test-page-service.js";
+import { recordStage } from "../utils/diagnostics.js";
 
 let activeAnalysis;
 
-async function analyzeTab(tab, signal) {
-    const showNotice = (notice, showSettings = false) => openResultsPopup(tab, { notice, showSettings }, signal);
+async function analyzeTab(tab, signal, requestId) {
+    const captureStarted = Date.now();
+    const showNotice = (notice, showSettings = false) =>
+        openResultsPopup(tab, { notice, showSettings }, signal, requestId);
+    const blocked = (code, notice, showSettings) => {
+        recordStage(requestId, "SCREENSHOT_CAPTURED", captureStarted, { code });
+        return showNotice(notice, showSettings);
+    };
     const consent = await getSharingConsent();
     if (!isCurrentConsent(consent)) {
+        recordStage(requestId, "SCREENSHOT_CAPTURED", captureStarted, { code: "consent" });
         if (signal.aborted) return;
         try {
             await chrome.runtime.openOptionsPage();
@@ -26,66 +34,80 @@ async function analyzeTab(tab, signal) {
         return;
     }
     if (tab.incognito) {
-        return showNotice("Screenshot capture is blocked in incognito. Use a regular Chrome window.");
+        return blocked("incognito", "Screenshot capture is blocked in incognito. Use a regular Chrome window.");
     }
     if (!isApprovedPage(consent, tab.url)) {
-        return showNotice("This origin is unapproved. Open an approved synthetic practice page or review your settings.", true);
+        return blocked("origin", "This origin is unapproved. Open an approved synthetic practice page or review your settings.", true);
     }
-    console.debug("[Snapzivex] Test origin validated");
     if (!await getAccessToken()) {
-        return showNotice("No backend token is saved for this Chrome session. Open settings to connect.", true);
+        return blocked("missingToken", "No backend token is saved for this Chrome session. Open settings to connect.", true);
     }
-    const { documentId, notice } = await inspectActiveTab(tab);
-    if (!documentId) return showNotice(notice);
+    const inspection = await inspectActiveTab(tab);
+    if (!inspection.documentId) return blocked(inspection.code, inspection.notice);
 
     let screenshot;
     try {
         signal.throwIfAborted();
         screenshot = await captureVisibleTab(tab.windowId);
-        console.debug("[Snapzivex] Screenshot captured");
     } catch (error) {
-        return showNotice(error instanceof ScreenshotCaptureError ? error.message : "Screenshot capture failed. Try again.");
+        return blocked(signal.aborted ? "cancelled" : error?.code ?? "capture",
+            error instanceof ScreenshotCaptureError ? error.message : "Screenshot capture failed. Try again.");
     }
 
-    if (signal.aborted) return;
+    if (signal.aborted) {
+        recordStage(requestId, "SCREENSHOT_CAPTURED", captureStarted, { code: "cancelled" });
+        return;
+    }
     const recheck = await inspectActiveTab(tab);
-    if (recheck.documentId !== documentId) {
-        return showNotice(recheck.notice ?? "The practice page reloaded during capture. Try again.");
+    if (recheck.documentId !== inspection.documentId) {
+        return blocked(recheck.code ?? "changed", recheck.notice ?? "The practice page reloaded during capture. Try again.");
     }
     if (!isApprovedPage(await getSharingConsent(), tab.url)) {
-        return showNotice("Screenshot approval changed during capture. Review Snapzivex settings.", true);
+        return blocked("consent", "Screenshot approval changed during capture. Review Snapzivex settings.", true);
     }
+    recordStage(requestId, "SCREENSHOT_CAPTURED", captureStarted);
 
     let results;
     try {
-        results = await analyzeScreenshot(screenshot, signal);
+        results = await analyzeScreenshot(screenshot, signal, requestId);
     } catch (error) {
         return showNotice(error instanceof BackendRequestError ? error.message
             : "Unable to complete the analysis. Try again.", error instanceof BackendRequestError && error.status === 401);
     }
-    await openResultsPopup(tab, { results }, signal);
+    await openResultsPopup(tab, { results }, signal, requestId);
 }
 
-async function runAnalysis(tab, signal) {
-    if (await retryPendingPopup(tab, signal) || signal.aborted) return;
+async function runAnalysis(tab, signal, requestId, clickedAt) {
+    let retried;
+    try {
+        retried = await retryPendingPopup(tab, signal);
+    } catch (error) {
+        recordStage(requestId, "EXTENSION_CLICKED", clickedAt, { code: "storageRead" });
+        throw error;
+    }
+    if (retried || signal.aborted) return;
+    recordStage(requestId, "EXTENSION_CLICKED", clickedAt);
     await setToolbarStatus(tab.id, "", "Snapzivex");
     try {
-        await analyzeTab(tab, signal);
+        await analyzeTab(tab, signal, requestId);
     } catch {
         if (!signal.aborted) {
-            await openResultsPopup(tab, { notice: "Snapzivex could not complete this request. Try again." }, signal);
+            await openResultsPopup(tab, { notice: "Snapzivex could not complete this request. Try again." }, signal, requestId);
         }
     }
 }
 
 chrome.action.onClicked.addListener(tab => {
-    console.debug("[Snapzivex] Extension icon clicked");
-    if (activeAnalysis || !Number.isInteger(tab.id)) {
+    if (activeAnalysis) return;
+    const clickedAt = Date.now();
+    const requestId = crypto.randomUUID();
+    if (!Number.isInteger(tab.id) || !Number.isInteger(tab.windowId)) {
+        recordStage(requestId, "EXTENSION_CLICKED", clickedAt, { code: "invalidTarget" });
         return;
     }
     const controller = new AbortController();
     activeAnalysis = { tab, controller };
-    runAnalysis(tab, controller.signal).catch(() => {
+    runAnalysis(tab, controller.signal, requestId, clickedAt).catch(() => {
         if (!controller.signal.aborted) {
             return setToolbarStatus(tab.id, "!", "Snapzivex could not save or display this result. Reload the extension and try again.");
         }
