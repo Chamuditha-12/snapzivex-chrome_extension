@@ -33,18 +33,23 @@ async function executeProvider(provider, text, image, signal) {
 
     } catch (error) {
         const status = error?.status;
+        const errorType = error?.constructor?.name;
+        const connectionFailed = errorType === "APIConnectionError";
+        const timedOut = status === 408 || status === 504 || signal?.reason?.name === "TimeoutError" ||
+            errorType === "APIConnectionTimeoutError" || error?.name === "APIConnectionTimeoutError";
         let message = Object.hasOwn(providerErrors, status)
             ? providerErrors[status]
             : "Unable to retrieve an AI response.";
-        if (status === 408 || status === 504 || signal?.reason?.name === "TimeoutError" ||
-            error?.name === "APIConnectionTimeoutError") {
+        if (timedOut) {
             message = "The provider timed out. Try again.";
+        } else if (connectionFailed) {
+            message = "The backend could not reach this AI provider. Check the backend network connection and try again.";
         } else if (status === 400 && /credit balance is too low/i.test(error.message)) {
             message = providerErrors[402];
         }
         const suffix = Number.isInteger(status) && status >= 400 && status <= 599
             ? ` (HTTP ${status})`
-            : "";
+            : timedOut ? " (timeout)" : connectionFailed ? " (connection failed)" : "";
         if (signal?.reason?.name !== "AbortError") {
             console.error(`${provider.name} request failed${suffix}.`);
         }
