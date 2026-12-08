@@ -61,9 +61,11 @@ snapzivex/
 2. Configure the ignored `backend/.env` using `backend/.env.example` as a template and run `npm --prefix backend start`.
 3. Load this repository as an unpacked extension in `chrome://extensions`.
 4. In Snapzivex options, enter `https://ugvle.ucsc.cmb.ac.lk/` and approve screenshot sharing for that origin. Use the backend access token from `backend/.env` to connect. Existing per-page approvals require a one-time re-approval because origin approval covers more pages.
-5. On an authorized practice page, click the toolbar icon. The compact results popup opens when analysis finishes. If Chrome blocks automatic opening, click the **OK** badge on the source tab within two minutes. Hover over **!** for failure details.
+5. On an authorized practice page, click the toolbar icon. The compact popup shows the results or the reason analysis stopped. If Chrome blocks automatic opening, click **OK** or **!** on the source tab within two minutes. Hover over **!** to read the error.
 
 Origin approval covers all paths, query strings and fragments on the same scheme, host and port. HTTPS and HTTP loopback origins are eligible. Use only authorized dummy practice pages. Snapzivex blocks common private LMS routes, editable fields and embedded frames. An ordinary page can still display private text, so check the visible page before clicking.
+
+Chrome keeps the backend token for the current browser session. If the popup reports a missing token after a Chrome restart or extension reload, click **Open Snapzivex settings** and connect again. The approved test origins are saved separately.
 
 For live analysis, put your authorized provider keys only in `backend/.env`. Set `AI_MOCK_MODE=false` and set any existing `CLAUDE_MOCK_MODE` and `DEEPSEEK_MOCK_MODE` entries to `false`. Use `CLAUDE_MODEL=claude-haiku-5-5` and `DEEPSEEK_MODEL=deepseek-flash` for screenshot analysis. Restart the backend to apply the settings. Set `AI_MOCK_MODE=true` to mock both providers.
 
