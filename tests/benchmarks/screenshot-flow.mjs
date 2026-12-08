@@ -9,20 +9,22 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-// Run with node tests/benchmarks/screenshot-flow.mjs. Both providers always use mocks.
+// Defaults to mocks. Set SNAPZIVEX_BENCH_LIVE=1 for one authorized synthetic screenshot request.
 const project = fileURLToPath(new URL('../../', import.meta.url));
 const chromePath = process.env.SNAPZIVEX_CHROME_BINARY || (process.platform === 'win32'
     ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : 'google-chrome');
 const comparisonQuality = process.env.SNAPZIVEX_BENCH_JPEG_QUALITY;
+const live = process.env.SNAPZIVEX_BENCH_LIVE === '1';
 if (comparisonQuality !== undefined && !/^(?:[1-9]?[0-9]|100)$/.test(comparisonQuality)) {
     throw new Error('SNAPZIVEX_BENCH_JPEG_QUALITY must be an integer from 0 to 100');
 }
 
 const token = 'd'.repeat(64);
+const lmsOrigin = 'https://ugvle.ucsc.cmb.ac.lk';
 Object.assign(process.env, {
  HOST:'127.0.0.1', PORT:'0', BACKEND_ACCESS_TOKEN:token,
- AI_MOCK_MODE:'true', CLAUDE_MOCK_MODE:'true', DEEPSEEK_MOCK_MODE:'true',
- DEEPSEEK_MODEL:'deepseek-flash'
+ AI_MOCK_MODE:String(!live), CLAUDE_MOCK_MODE:String(!live), DEEPSEEK_MOCK_MODE:String(!live),
+ ...(!live && { DEEPSEEK_MODEL:'deepseek-flash' })
 });
 const { server: backend } = await import('../../backend/src/server.js');
 if (!backend.listening) await once(backend,'listening');
@@ -74,12 +76,17 @@ let step = 'stage local test copy';
 function client(pipeRead,pipeWrite) {
  let buffer = Buffer.alloc(0), id = 0;
  const pending = new Map();
+ const listeners = new Map();
  pipeRead.on('data', chunk => {
   buffer = Buffer.concat([buffer,chunk]);
   let end;
   while ((end = buffer.indexOf(0)) >= 0) {
    const response = JSON.parse(buffer.subarray(0,end).toString());
    buffer = buffer.subarray(end + 1);
+   if (response.method) {
+    listeners.get(response.sessionId)?.(response);
+    continue;
+   }
    const waiter = pending.get(response.id);
    if (!waiter) continue;
    pending.delete(response.id);
@@ -88,17 +95,19 @@ function client(pipeRead,pipeWrite) {
    else waiter.resolve(response.result);
   }
  });
- return (method,params = {},sessionId) => new Promise((resolve,reject) => {
+ const send = (method,params = {},sessionId) => new Promise((resolve,reject) => {
   const message = {id:++id,method,params};
   if (sessionId) message.sessionId = sessionId;
   const timer = setTimeout(()=>{ pending.delete(message.id); reject(new Error(method + ' timed out')); },5000);
   pending.set(message.id,{method,resolve,reject,timer});
   pipeWrite.write(JSON.stringify(message) + '\0');
  });
+ send.listen = (sessionId, listener) => listeners.set(sessionId, listener);
+ return send;
 }
 
-async function until(read) {
- for (let i = 0; i < 70; i++) {
+async function until(read, attempts = 70) {
+ for (let i = 0; i < attempts; i++) {
   const value = await read();
   if (value) return value;
   await delay(75);
@@ -123,6 +132,7 @@ try {
  step = 'launch isolated headless Chrome';
  child = spawn(chromePath, [
   '--headless','--remote-debugging-pipe','--enable-unsafe-extension-debugging',
+  '--host-resolver-rules=MAP ugvle.ucsc.cmb.ac.lk ~NOTFOUND',
   '--window-size=1600,1000','--force-device-scale-factor=1','--no-first-run','--no-default-browser-check','--disable-background-networking',
   '--disable-component-update','--disable-sync','--disable-gpu','--user-data-dir=' + path.join(scratch,'profile')
  ],{stdio:['ignore','ignore','ignore','pipe','pipe'],windowsHide:true});
@@ -153,14 +163,15 @@ try {
  }
 
 
- step = 'approve the local test page and authenticate through setup';
+ step = 'approve the LMS origin and authenticate through setup';
  const address = 'http://127.0.0.1:' + page.address().port;
- const lesson = address + '/lesson';
- const sensitive = address + '/sensitive';
+ const lesson = lmsOrigin + '/practice/lesson?topic=variables#introduction';
+ const sensitive = lmsOrigin + '/sensitive';
+ const privateRoute = lmsOrigin + '/grade/report/index.php?id=1';
  const setup = await create(prefix + 'src/setup/setup.html');
  await until(() => evaluate(setup, 'document.querySelector("#allow-button") && !document.querySelector("#allow-button").disabled'));
  await evaluate(setup, `
-   document.querySelector("#approved-test-pages").value = ${JSON.stringify(lesson + "\n" + sensitive)};
+   document.querySelector("#approved-test-origins").value = ${JSON.stringify(lmsOrigin)};
    document.querySelector("#allow-button").click();
    document.querySelector("#backend-token").value = ${JSON.stringify(token)};
    document.querySelector("#connect-backend").click();
@@ -169,9 +180,30 @@ try {
  assert.equal(healthCount, 1);
  assert.equal(analysisCount, 0);
 
- const learningPage = await create(lesson);
+ // Fulfill every LMS-origin request with synthetic content before it can reach the network.
+ const learningPage = await create('about:blank');
+ const { sessionId: lessonSession } = await send('Target.attachToTarget', { targetId: learningPage, flatten: true });
+ const fixture = async route => Buffer.from(await (await fetch(address + route)).text()).toString('base64');
+ const practiceBody = await fixture('/lesson');
+ const sensitiveBody = await fixture('/sensitive');
+ send.listen(lessonSession, ({ method, params }) => {
+  if (method !== 'Fetch.requestPaused') return;
+  const body = new URL(params.request.url).pathname === '/sensitive' ? sensitiveBody : practiceBody;
+  send('Fetch.fulfillRequest', {
+   requestId: params.requestId, responseCode: 200,
+   responseHeaders: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }], body
+  }, lessonSession).catch(() => {});
+ });
+ await send('Fetch.enable', { patterns: [{ urlPattern: lmsOrigin + '/*' }] }, lessonSession);
+ async function navigateLesson(url) {
+  const response = await send('Page.navigate', { url }, lessonSession);
+  assert.equal(response.errorText, undefined);
+  await until(async () => (await getTargets()).some(target => target.targetId === learningPage && target.url === url));
+ }
+ await navigateLesson(lesson);
  await until(() => evaluate(learningPage, 'document.readyState === "complete" && document.querySelectorAll("article").length === 15'));
- const worker = await until(async () => (await getTargets()).find(t => t.type === 'service_worker' && t.url.startsWith(prefix)));
+ const getWorker = async () => (await getTargets()).find(t => t.type === 'service_worker' && t.url.startsWith(prefix));
+ let worker = await until(getWorker);
  await evaluate(worker.targetId, `(() => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (url, options) => {
@@ -192,28 +224,17 @@ try {
   return start;
  }
 
- step = 'measure one-click analysis';
- const referenceSession = await send('Target.attachToTarget', { targetId: learningPage, flatten: true });
- const reference = await send('Page.captureScreenshot', {
-  format: 'png', clip: { x: 36, y: 190, width: 350, height: 102, scale: 1 }
- }, referenceSession.sessionId);
- await send('Target.detachFromTarget', { sessionId: referenceSession.sessionId });
- const measurements = [];
- const countBrowserTabs = () => evaluate(worker.targetId, 'chrome.tabs.query({}).then(tabs => tabs.length)');
- const initialTabCount = await countBrowserTabs();
- for (let index = 0; index < 5; index++) {
-  step = 'measure one-click analysis sample ' + (index + 1);
-  const start = await clickToolbar(learningPage, lesson);
-  const popup = await until(async () => {
+ async function waitForPopup() {
+  return until(async () => {
    const views = (await getTargets()).filter(item => item.type === 'page' &&
     item.url.startsWith(prefix + 'src/popup/popup.html?results='));
    for (const view of views) {
-    if (await evaluate(view.targetId, 'document.querySelectorAll(".ai-card[data-state=success]").length === 2').catch(() => false)) {
+    if (await evaluate(view.targetId, 'document.querySelectorAll(".ai-card[data-state]").length === 2').catch(() => false)) {
      return view;
     }
    }
    return false;
-  }).catch(async () => {
+  }, live ? 360 : 70).catch(async () => {
    const status = await evaluate(worker.targetId, `(async () => {
     const [tab] = await chrome.tabs.query({ active:true, currentWindow:true });
     return { title:await chrome.action.getTitle({tabId:tab.id}),
@@ -231,6 +252,41 @@ try {
    throw new Error("Results did not appear. Requests " + analysisCount + ", toolbar " +
     JSON.stringify(status) + ", targets " + JSON.stringify(extensionTargets));
   });
+ }
+
+ step = 'measure one-click analysis';
+ const reference = await send('Page.captureScreenshot', {
+  format: 'png', clip: { x: 36, y: 190, width: 350, height: 102, scale: 1 }
+ }, lessonSession);
+ const measurements = [];
+ const countBrowserTabs = () => evaluate(worker.targetId, 'chrome.tabs.query({}).then(tabs => tabs.length)');
+ const initialTabCount = await countBrowserTabs();
+ const practicePages = live ? [lesson] : [
+  lesson, lmsOrigin + '/practice/arrays?topic=map', lmsOrigin + '/mod/page/view.php?id=57',
+  lmsOrigin + '/mod/page/view.php?id=57', lmsOrigin + '/practice/arrays?topic=reduce#example'
+ ];
+ for (const [index, url] of practicePages.entries()) {
+  step = 'measure one-click analysis sample ' + (index + 1);
+  if (index && url === practicePages[index - 1]) {
+   const previous = await evaluate(learningPage, 'performance.timeOrigin');
+   await send('Page.reload', {}, lessonSession);
+   await until(() => evaluate(learningPage, `performance.timeOrigin !== ${previous}`).catch(() => false));
+  } else if (index) {
+   await navigateLesson(url);
+  }
+  const start = await clickToolbar(learningPage, url);
+  const popup = await waitForPopup();
+  const states = await evaluate(popup.targetId,
+   'Array.from(document.querySelectorAll(".ai-card[data-state]"), card => card.dataset.state)');
+  if (live) {
+   const outcomes = await evaluate(popup.targetId, `Array.from(document.querySelectorAll(".ai-card[data-state]"), card => ({
+    provider: card.dataset.modelId,
+    state: card.dataset.state,
+    requiresCredit: card.querySelector(".ai-model-response").textContent === "The provider requires available API credit."
+   }))`);
+   console.log(JSON.stringify({ liveOutcomes: outcomes }));
+  }
+  assert.deepEqual(states, ['success', 'success'], 'Provider result states');
   const elapsed = performance.now() - start;
   assert.equal(await countBrowserTabs(), initialTabCount);
   assert.equal(analysisCount, index + 1);
@@ -274,19 +330,52 @@ try {
    return (await chrome.action.getPopup({tabId:tab.id})) === "";
   })()`)).catch(() => { throw new Error("Toolbar popup registration remained after the view closed"); });
  }
- for (const blocked of [address + "/unapproved", sensitive]) {
-  const target = await create(blocked);
+
+ if (!live) {
+  step = 'recover manually after Chrome refuses automatic opening and stops the worker';
+  await navigateLesson(lesson);
+  await evaluate(worker.targetId, `(() => {
+   chrome.action.openPopup = () => Promise.reject(new Error("Simulated popup refusal"));
+  })()`);
+  await clickToolbar(learningPage, lesson);
+  await until(() => evaluate(worker.targetId, `(async () => {
+   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+   return (await chrome.action.getBadgeText({tabId:tab.id})) === "OK";
+  })()`));
+  assert.equal(analysisCount, practicePages.length + 1);
+  assert.equal((await getTargets()).some(t => t.url.startsWith(prefix + 'src/popup/popup.html?results=')), false);
+  const { sessionId: extensionSession } = await send('Target.attachToTarget', { targetId: setup, flatten: true });
+  await send('ServiceWorker.enable', {}, extensionSession);
+  await send('ServiceWorker.stopAllWorkers', {}, extensionSession);
+  await until(async () => !(await getWorker()));
+  await clickToolbar(learningPage, lesson);
+  const popup = await waitForPopup();
+  assert.equal(await evaluate(popup.targetId, 'document.querySelector("#analysis-status").textContent'), 'Analysis complete');
+  worker = await until(getWorker);
+  assert.equal(await countBrowserTabs(), initialTabCount);
+  await evaluate(popup.targetId, 'window.close()').catch(() => {});
+  await send('Target.closeTarget', { targetId: popup.targetId }).catch(() => {});
+  await until(async () => !(await getTargets()).some(t => t.targetId === popup.targetId));
+  await send('Target.detachFromTarget', { sessionId: extensionSession });
+ }
+
+ for (const blocked of [sensitive, privateRoute, address + "/unapproved"]) {
+  step = 'check blocking for ' + new URL(blocked).pathname;
+  const sameOrigin = blocked.startsWith(lmsOrigin);
+  if (sameOrigin) await navigateLesson(blocked);
+  const target = sameOrigin ? learningPage : await create(blocked);
   await clickToolbar(target, blocked);
   await until(() => evaluate(worker.targetId, `(async () => {
    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
    return (await chrome.action.getBadgeText({tabId:tab.id})) === "!";
   })()`));
-  assert.equal(analysisCount, 5);
+  assert.equal(analysisCount, practicePages.length + Number(!live));
   assert.ok(!(await getTargets()).some(t => t.url.startsWith(prefix + 'src/popup/popup.html?results=')));
-  await send('Target.closeTarget', { targetId: target });
+  if (!sameOrigin) await send('Target.closeTarget', { targetId: target });
  }
  console.log(JSON.stringify({ qualityOverride: comparisonQuality, measurements, requestBytes, requestTimings,
-  approvedCaptures: analysisCount, blockedPages: 2, normalAnalysisOpenedTabs: 0 }));
+  approvedCaptures: analysisCount, automaticPopups: practicePages.length, manualPopupsAfterWorkerStop: Number(!live),
+  blockedPages: 3, normalAnalysisOpenedTabs: 0 }));
  step = 'measure card construction and motion';
  const cards = await create(prefix+'src/popup/popup.html?results=tab');
  await until(() => evaluate(cards, 'Boolean(document.querySelector(".theme-toggle"))'));
