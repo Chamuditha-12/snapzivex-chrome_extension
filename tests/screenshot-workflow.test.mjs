@@ -6,7 +6,8 @@ import { CAPTURE_CONFIG } from "../src/config/capture-config.js";
 import { PRIVACY_CONFIG } from "../src/config/privacy-config.js";
 import { apiRequest } from "../src/services/api-client.js";
 import { grantSharingConsent, normalizeTestOrigin } from "../src/services/consent-service.js";
-import { TAKE_RESULTS } from "../src/services/result-service.js";
+import { getResultsPath, TAKE_RESULTS } from "../src/services/result-service.js";
+import { isDiagnosticId, recordStage, REQUEST_ID_HEADER } from "../src/utils/diagnostics.js";
 
 const screenshot = "data:image/jpeg;base64,/9j/2Q==";
 const token = "a".repeat(64);
@@ -32,7 +33,8 @@ async function until(check) {
 
 async function worker(t, { consentVersion = PRIVACY_CONFIG.CONSENT_VERSION,
     approved = [origin], unsafe = false, unsafeAfterCapture = false, reloadDuringCapture = false,
-    popupFails = false, registrationFailures = 0, capture = () => screenshot, request, authenticated = true } = {}) {
+    popupFails = false, registrationFailures = 0, sessionReadFails = false,
+    capture = () => screenshot, request, authenticated = true } = {}) {
     const session = authenticated ? { [AUTH_CONFIG.STORAGE_KEY]: token } : {};
     const local = { [key]: { approved: true, version: consentVersion, origins: approved } };
     const storage = values => ({
@@ -41,6 +43,7 @@ async function worker(t, { consentVersion = PRIVACY_CONFIG.CONSENT_VERSION,
         remove: async key => { delete values[key]; }
     });
     const requestLog = [];
+    const requestIds = [];
     const click = event();
     const message = event();
     const alarms = new Map();
@@ -74,6 +77,7 @@ async function worker(t, { consentVersion = PRIVACY_CONFIG.CONSENT_VERSION,
 
     t.mock.method(globalThis, "fetch", async (url, options) => {
         requestLog.push({ url, input: JSON.parse(options.body), authenticated: options.headers["X-Access-Token"] === token });
+        requestIds.push(options.headers[REQUEST_ID_HEADER]);
         return request?.(options.signal) ?? Response.json({ results: [
             { modelId: "claude", state: "success", message: "Mock answer." },
             { modelId: "deepseek", state: "error", message: "Unavailable." }
@@ -127,7 +131,14 @@ async function worker(t, { consentVersion = PRIVACY_CONFIG.CONSENT_VERSION,
         },
         storage: {
             local: { ...storage(local), onChanged: consentChanged },
-            session: { ...storage(session), onChanged: sessionChanged }
+            session: {
+                ...storage(session),
+                get: async key => {
+                    if (sessionReadFails && key === "pendingAnalysisResults") throw new Error("Private storage detail");
+                    return { [key]: session[key] };
+                },
+                onChanged: sessionChanged
+            }
         }
     };
 
@@ -142,7 +153,11 @@ async function worker(t, { consentVersion = PRIVACY_CONFIG.CONSENT_VERSION,
         get popup() { return popup; },
         get badge() { return badge; },
         get title() { return title; },
-        requestLog, delivered, session, local, claim, displayPopup, alarms,
+        requestLog, requestIds, delivered, session, local, claim, displayPopup, alarms,
+        seedOrphan: () => {
+            popup = getResultsPath(crypto.randomUUID(), source.id);
+            badge = "!";
+        },
         expire: name => alarm.fire({ name }),
         navigate: () => updated.fire(source.id, { status: "loading" }),
         switchTab: () => activated.fire({ windowId: source.windowId, tabId: 99 }),
@@ -216,14 +231,52 @@ test("one click checks, captures and uploads once, then opens compact partial re
     assert.deepEqual(app.delivered[0].results.map(result => result.state), ["success", "error"]);
     assert.deepEqual(Object.keys(app.session), [AUTH_CONFIG.STORAGE_KEY]);
     assert.equal(app.alarms.size, 0);
-    assert.deepEqual(debug.mock.calls.map(call => call.arguments), [
-        ["[Snapzivex] Extension icon clicked"],
-        ["[Snapzivex] Test origin validated"],
-        ["[Snapzivex] Screenshot captured"],
-        ["[Snapzivex] Backend request started"],
-        ["[Snapzivex] Extension icon clicked"],
-        ["[Snapzivex] Results saved"]
+    const stages = debug.mock.calls.map(call => JSON.parse(call.arguments[0].slice("[Snapzivex] ".length)));
+    assert.deepEqual(stages.map(entry => entry.stage), [
+        "EXTENSION_CLICKED", "SCREENSHOT_CAPTURED", "BACKEND_REQUEST_SENT",
+        "AI_RESPONSES_RECEIVED", "RESULTS_SAVED"
     ]);
+    assert.ok(isDiagnosticId(app.requestIds[0]));
+    assert.ok(stages.every(entry => entry.requestId === app.requestIds[0] && entry.status === "PASS"));
+    assert.ok(stages.every(entry => entry.durationMs >= 0 && Number.isFinite(Date.parse(entry.timestamp))));
+    assert.equal(stages.find(entry => entry.stage === "AI_RESPONSES_RECEIVED").httpStatus, 200);
+});
+
+test("an orphaned toolbar popup clears its registration and allows the next analysis", async t => {
+    const app = await worker(t);
+    app.seedOrphan();
+    assert.equal((await app.displayPopup()).content, undefined);
+    assert.equal(app.popup, "");
+    assert.equal(app.badge, "");
+    app.click();
+    await until(() => app.delivered.length === 1);
+    assert.equal(app.delivered[0].results.length, 2);
+});
+
+test("a storage read failure identifies the stage before capture", async t => {
+    const debug = t.mock.method(console, "debug", () => {});
+    const app = await worker(t, { sessionReadFails: true });
+    app.click();
+    await until(() => app.badge === "!");
+    const entry = JSON.parse(debug.mock.calls[0].arguments[0].slice("[Snapzivex] ".length));
+    assert.equal(entry.stage, "EXTENSION_CLICKED");
+    assert.equal(entry.status, "FAIL");
+    assert.equal(entry.source, "src/services/popup-service.js");
+    assert.equal(entry.error, "Chrome could not read the saved result.");
+    assert.equal(app.captures, 0);
+});
+
+test("diagnostic logs reject arbitrary IDs and omit unsafe details", t => {
+    const debug = t.mock.method(console, "debug", () => {});
+    recordStage("private-token", "EXTENSION_CLICKED", Date.now());
+    recordStage(crypto.randomUUID(), "SCREENSHOT_CAPTURED", Date.now(), {
+        code: "private error body", mode: "private mode", httpStatus: "private data", screenshot
+    });
+    assert.equal(debug.mock.callCount(), 1);
+    const entry = JSON.parse(debug.mock.calls[0].arguments[0].slice("[Snapzivex] ".length));
+    assert.equal(entry.status, "FAIL");
+    assert.equal(entry.error, "The stage could not complete.");
+    assert.deepEqual(Object.keys(entry), ["requestId", "stage", "timestamp", "durationMs", "status", "source", "error"]);
 });
 
 test("a page that becomes sensitive during capture never uploads the image", async t => {
