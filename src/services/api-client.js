@@ -14,6 +14,7 @@ export class BackendRequestError extends Error {
 const messages = {
     400: "The backend rejected the analysis input.",
     401: "Connect the backend in Snapzivex settings and try again.",
+    409: "This analysis request was already received. Click the toolbar to start a fresh request.",
     413: "The screenshot exceeds the backend size limit.",
     415: "The backend rejected the screenshot format.",
     429: "Too many requests. Wait a minute and try again."
