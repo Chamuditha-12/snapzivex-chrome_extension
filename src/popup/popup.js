@@ -16,6 +16,18 @@ function setStatus(message, state) {
 
 async function showResults(id, openedAt) {
     const content = id ? await getPopupContent(id) : undefined;
+    if (content?.screenshot) {
+        const image = document.getElementById("capture-preview");
+        image.src = content.screenshot;
+        await image.decode();
+        image.hidden = false;
+        const encodedLength = content.screenshot.length - content.screenshot.indexOf(",") - 1;
+        const padding = content.screenshot.endsWith("==") ? 2 : Number(content.screenshot.endsWith("="));
+        const bytes = encodedLength * 3 / 4 - padding;
+        setStatus(`Local JPEG · ${image.naturalWidth} × ${image.naturalHeight} · ${Math.ceil(bytes / 1024)} KiB`, "success");
+        recordStage(id, "POPUP_OPENED", content.savedAt ?? openedAt);
+        return;
+    }
     if (content?.notice) {
         setStatus(content.notice, "error");
         if (content.showSettings) {
@@ -65,6 +77,8 @@ async function showResults(id, openedAt) {
 
 async function initializePopup() {
     const openedAt = Date.now();
+    const manifest = chrome.runtime.getManifest();
+    document.getElementById("extension-version").textContent = `Version ${manifest.version_name ?? manifest.version}`;
     const id = new URLSearchParams(location.search).get("results");
     try {
         initializeTheme();
