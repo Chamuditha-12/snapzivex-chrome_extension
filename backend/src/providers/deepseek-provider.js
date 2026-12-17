@@ -17,7 +17,7 @@ const visionModels = new Set([
 
 function getClient() {
     if (!ENV.DEEPSEEK_API_KEY) {
-        throw new Error("DeepSeek API key is missing.");
+        throw new Error("DeepSeek API key is missing.", { cause: "missingProviderKey" });
     }
 
     if (!client) {
