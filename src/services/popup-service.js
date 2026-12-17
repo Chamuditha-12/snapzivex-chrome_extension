@@ -103,7 +103,8 @@ async function registerPopup({ tabId, id, content, results, savedAt }) {
         return false;
     }
     await setToolbarStatus(tabId, failure ? "!" : "OK",
-        failure ? `${failure} Click to open Snapzivex.` : "Snapzivex results ready. Click to open.");
+        failure ? `${failure} Click to open Snapzivex.` :
+            content?.screenshot ? "Local screenshot ready. Click to preview." : "Snapzivex results ready. Click to open.");
     return true;
 }
 
@@ -145,13 +146,17 @@ export async function openResultsPopup(tab, content, signal, requestId) {
             expiresAt: Date.now() + APP_CONFIG.RESULT_FALLBACK_TIMEOUT
         };
         await chrome.alarms.create(expiryAlarm, { when: record.expiresAt });
-        if (signal.aborted) return false;
-        await chrome.storage.session.set({ [storageKey]: record });
-        recordStage(requestId, "RESULTS_SAVED", startedAt);
+        try {
+            if (!signal.aborted) await chrome.storage.session.set({ [storageKey]: record });
+        } catch (error) {
+            await chrome.alarms.clear(expiryAlarm).catch(() => {});
+            throw error;
+        }
         if (signal.aborted) {
             await discard(record);
             return false;
         }
+        recordStage(requestId, "RESULTS_SAVED", startedAt);
         return await registerPopup(record) ? record : null;
     }).catch(error => {
         recordStage(requestId, "RESULTS_SAVED", startedAt, { code: "storage" });
