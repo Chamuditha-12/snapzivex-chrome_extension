@@ -33,5 +33,25 @@ export function createAICard(model, result) {
 
     header.append(icon, name, status);
     card.append(header, response);
+    if (state === RESPONSE_STATES.SUCCESS && result.message) {
+        const copy = document.createElement("button");
+        copy.type = "button";
+        copy.className = "ai-copy glass-interactive";
+        copy.textContent = "Copy";
+        copy.setAttribute("aria-label", `Copy ${model.name} response`);
+
+        const feedback = document.createElement("span");
+        feedback.className = "ai-copy-feedback";
+        feedback.setAttribute("role", "status");
+        copy.addEventListener("click", async () => {
+            try {
+                await navigator.clipboard.writeText(result.message);
+                feedback.textContent = "Copied";
+            } catch {
+                feedback.textContent = "Copy failed. Select the response to copy it.";
+            }
+        });
+        card.append(copy, feedback);
+    }
     return card;
 }
