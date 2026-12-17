@@ -31,6 +31,11 @@ app.get("/health", requireAuthentication, (request, response) => {
 
 app.use("/api", analysisRoutes);
 
+if (import.meta.main && !/^[a-f0-9]{64}$/i.test(ENV.BACKEND_ACCESS_TOKEN)) {
+    console.error("Set BACKEND_ACCESS_TOKEN to 64 hexadecimal characters in backend/.env.");
+    process.exit(1);
+}
+
 export const server = app.listen(ENV.PORT, ENV.HOST, error => {
     if (error) {
         console.error(error.code === "EADDRINUSE"
@@ -43,3 +48,13 @@ export const server = app.listen(ENV.PORT, ENV.HOST, error => {
         `Snapzivex API running at http://${ENV.HOST}:${server.address().port}`
     );
 });
+
+if (import.meta.main) {
+    const shutdown = () => {
+        const deadline = setTimeout(() => server.closeAllConnections(), ENV.REQUEST_TIMEOUT + 1000);
+        deadline.unref();
+        server.close(() => clearTimeout(deadline));
+    };
+    process.once("SIGINT", shutdown);
+    process.once("SIGTERM", shutdown);
+}
