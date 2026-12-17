@@ -13,7 +13,7 @@ const visionModel = /^claude-(?:opus|sonnet|haiku|fable|mythos)-[45](?:-\d+)*(?:
 
 function getClient() {
     if (!ENV.CLAUDE_API_KEY) {
-        throw new Error("Claude API key is missing.");
+        throw new Error("Claude API key is missing.", { cause: "missingProviderKey" });
     }
 
     if (!ENV.CLAUDE_MODEL) {
