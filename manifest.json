@@ -2,15 +2,16 @@
     "manifest_version": 3,
     "name": "Snapzivex",
     "version": "0.1.0",
+    "version_name": "0.1.0-beta.1",
     "description": "One click. Multiple minds.",
     "minimum_chrome_version": "127",
     "options_page": "src/setup/setup.html",
 
     "permissions": [
-    "storage",
-    "alarms",
-    "activeTab",
-    "scripting"
+        "storage",
+        "alarms",
+        "activeTab",
+        "scripting"
     ],
 
     "host_permissions": [
