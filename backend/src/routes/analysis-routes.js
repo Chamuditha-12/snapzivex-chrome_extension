@@ -11,6 +11,8 @@ import {
 } from "../middleware/auth-middleware.js";
 
 const router = Router();
+const recentIds = new Map();
+const replayWindowMs = 60_000;
 
 export function startAnalysisTrace(request, response, next) {
     const suppliedId = request.get(REQUEST_ID_HEADER);
@@ -27,10 +29,30 @@ export function startAnalysisTrace(request, response, next) {
     next();
 }
 
+function rejectDuplicate(request, response, next) {
+    const id = request.get(REQUEST_ID_HEADER)?.toLowerCase();
+    if (!isDiagnosticId(id)) return next();
+
+    const now = Date.now();
+    for (const [previous, expires] of recentIds) {
+        if (expires > now) break;
+        recentIds.delete(previous);
+    }
+    if (recentIds.has(id)) {
+        return response.status(409).json({ success: false, message: "Analysis request already received." });
+    }
+    if (recentIds.size >= 256) {
+        return response.status(429).json({ success: false, message: "Too many recent analysis requests." });
+    }
+    recentIds.set(id, now + replayWindowMs);
+    next();
+}
+
 router.post(
     "/analyze",
     requireAuthentication,
-    json({ limit: "6mb" }),
+    rejectDuplicate,
+    json({ limit: "6mb", inflate: false }),
     analyze
 );
 
