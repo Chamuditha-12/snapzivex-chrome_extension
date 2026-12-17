@@ -11,7 +11,7 @@ import { isDiagnosticId, recordStage, REQUEST_ID_HEADER } from "../src/utils/dia
 
 const screenshot = "data:image/jpeg;base64,/9j/2Q==";
 const token = "a".repeat(64);
-const origin = "https://ugvle.ucsc.cmb.ac.lk";
+const origin = "https://practice.snapzivex.test";
 const source = { id: 1, windowId: 2, url: origin + "/practice/javascript?lesson=1#example" };
 const key = PRIVACY_CONFIG.CONSENT_STORAGE_KEY;
 
