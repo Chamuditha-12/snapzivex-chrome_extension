@@ -20,7 +20,7 @@ const failures = {
     missingToken: ["No backend token is saved in this Chrome session.", "src/services/auth-service.js"],
     changed: ["The practice document changed or stopped being visible.", "src/services/test-page-service.js"],
     unsupported: ["The active page is not HTML.", "src/services/test-page-service.js"],
-    private: ["This LMS section is blocked for privacy.", "src/services/test-page-service.js"],
+    private: ["This route is blocked for privacy.", "src/services/test-page-service.js"],
     sensitive: ["Editable fields or embedded content blocked capture.", "src/services/test-page-service.js"],
     inspect: ["Chrome could not inspect the active document safely.", "src/services/test-page-service.js"],
     capture: ["Chrome could not capture the visible tab."],
