@@ -63,6 +63,38 @@ test("authentication rejects the analysis before parsing the screenshot body", a
     assert.equal((await malformed.json()).message, "Unable to read analysis request.");
 });
 
+test("an authenticated screenshot request ID cannot charge providers twice", async t => {
+    const started = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    const claude = t.mock.method(claudeProvider, "analyze", async () => {
+        started.resolve();
+        return finish.promise;
+    });
+    const id = crypto.randomUUID();
+    const send = (requestId, accessToken = token) => fetch(origin + "/api/analyze", {
+        method: "POST",
+        headers: {
+            [REQUEST_ID_HEADER]: requestId,
+            "X-Access-Token": accessToken,
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ screenshot }),
+        signal: AbortSignal.timeout(4000)
+    });
+    assert.equal((await send(id, "invalid")).status, 401);
+    const first = send(id);
+    try {
+        await started.promise;
+        assert.equal((await send(id.toUpperCase())).status, 409);
+    } finally {
+        finish.resolve("Synthetic answer");
+    }
+    assert.equal((await first).status, 200);
+    assert.equal((await send(id)).status, 409);
+    assert.equal((await send(crypto.randomUUID())).status, 200);
+    assert.equal(claude.mock.callCount(), 2);
+});
+
 test("backend diagnostics retain valid request IDs through auth and rate-limit failures", async t => {
     const debug = t.mock.method(console, "debug", () => {});
     const previous = process.env.SNAPZIVEX_DEV_LOGS;
