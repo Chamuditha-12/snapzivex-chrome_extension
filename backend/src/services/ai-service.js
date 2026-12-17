@@ -63,6 +63,9 @@ async function executeProvider(provider, text, image, signal, requestId) {
         } else if (status === 400 && /credit balance is too low/i.test(error.message)) {
             message = providerErrors[402];
             code = "providerCredit";
+        } else if (error?.cause === "missingProviderKey") {
+            message = `Set the ${provider.name} API key in backend/.env or enable mock mode for this provider.`;
+            code = "providerAuth";
         }
         if (signal?.reason?.name === "AbortError") code = "cancelled";
         logDevelopmentEvent(requestId, stage, startedAt, { code, httpStatus: status, mode });
