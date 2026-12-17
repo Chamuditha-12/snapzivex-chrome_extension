@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createPracticeServer } from '../practice-server.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -20,7 +20,7 @@ if (comparisonQuality !== undefined && !/^(?:[1-9]?[0-9]|100)$/.test(comparisonQ
 }
 
 const token = 'd'.repeat(64);
-const lmsOrigin = 'https://ugvle.ucsc.cmb.ac.lk';
+const fixtureOrigin = 'https://practice.snapzivex.test';
 Object.assign(process.env, {
  HOST:'127.0.0.1', PORT:'0', BACKEND_ACCESS_TOKEN:token,
  SNAPZIVEX_DEV_LOGS:'1',
@@ -50,32 +50,7 @@ backend.prependListener("request", (req, res) => {
  const start = performance.now();
  res.once("finish", () => requestTimings.push(performance.now() - start));
 });
-const page = createServer((req,res) => {
- res.setHeader('Content-Type','text/html; charset=utf-8');
- if (req.url === "/sensitive") {
-  res.end('<!doctype html><title>Sensitive fixture</title><input type="password">');
-  return;
- }
- const examples = Array.from({ length: 15 }, (_, index) => `
-  <article><b>Example ${index + 1}</b><pre><b>const</b> lesson = [12, 24, 36, 48];
-<b>let</b> count = ${index};
-for (const value of lesson) {
-  count += value;
-}
-<em>// Compare reduce and map.</em>
-const scaled = lesson.map(x =&gt; x * 2);</pre></article>`).join('');
- res.end(`<!doctype html><meta charset="utf-8"><title>JavaScript lesson</title>
-  <style>
-   body{margin:0;background:#eef2f7;color:#172336;font:17px system-ui}
-   main{padding:28px}h1{margin:0 0 12px}
-   section{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-   article{border:1px solid #8193ab;background:#fff;padding:12px}
-   pre{font:13px/1.45 Consolas,monospace;white-space:pre-wrap;margin:8px 0;color:#1b273d}
-   b{color:#205299}em{color:#277455}
-  </style><main><h1>JavaScript variables and arrays</h1>
-  <p>Use const for stable bindings, let for counters, and map for transformations.</p>
-  <section>${examples}</section></main>`);
-}).listen(0,'127.0.0.1');
+const page = createPracticeServer().listen(0, '127.0.0.1');
 await once(page,'listening');
 
 const base = path.resolve(os.tmpdir());
@@ -143,7 +118,7 @@ try {
  step = 'launch isolated headless Chrome';
  child = spawn(chromePath, [
   '--headless','--remote-debugging-pipe','--enable-unsafe-extension-debugging',
-  '--host-resolver-rules=MAP ugvle.ucsc.cmb.ac.lk ~NOTFOUND',
+  '--host-resolver-rules=MAP practice.snapzivex.test ~NOTFOUND',
   '--window-size=1600,1000','--force-device-scale-factor=1','--no-first-run','--no-default-browser-check','--disable-background-networking',
   '--disable-component-update','--disable-sync','--disable-gpu','--user-data-dir=' + path.join(scratch,'profile')
  ],{stdio:['ignore','ignore','ignore','pipe','pipe'],windowsHide:true});
@@ -192,14 +167,14 @@ try {
   }
  }
 
- step = 'prepare isolated LMS fixtures';
+ step = 'prepare isolated practice fixtures';
  const address = 'http://127.0.0.1:' + page.address().port;
- const lesson = lmsOrigin + '/practice/lesson?topic=variables#introduction';
- const sensitive = lmsOrigin + '/sensitive';
- const privateRoute = lmsOrigin + '/grade/report/index.php?id=1';
+ const lesson = fixtureOrigin + '/practice/lesson?topic=variables#introduction';
+ const sensitive = fixtureOrigin + '/sensitive';
+ const privateRoute = fixtureOrigin + '/grade/report/index.php?id=1';
  const setupUrl = prefix + 'src/setup/setup.html';
 
- // Fulfill every LMS-origin request with synthetic content before it can reach the network.
+ // Fulfill every practice-origin request with synthetic content before it can reach the network.
  const learningPage = await create('about:blank');
  const { sessionId: lessonSession } = await send('Target.attachToTarget', { targetId: learningPage, flatten: true });
  const fixture = async route => Buffer.from(await (await fetch(address + route)).text()).toString('base64');
@@ -213,7 +188,7 @@ try {
    responseHeaders: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }], body
   }, lessonSession).catch(() => {});
  });
- await send('Fetch.enable', { patterns: [{ urlPattern: lmsOrigin + '/*' }] }, lessonSession);
+ await send('Fetch.enable', { patterns: [{ urlPattern: fixtureOrigin + '/*' }] }, lessonSession);
  async function navigateLesson(url) {
   const response = await send('Page.navigate', { url }, lessonSession);
   assert.equal(response.errorText, undefined);
@@ -259,10 +234,10 @@ try {
     .catch(() => []);
    throw new Error('Setup did not open. Worker stages ' + JSON.stringify(stages));
   })).targetId;
- step = 'approve the synthetic LMS origin in the setup page';
+ step = 'approve the synthetic practice origin in the setup page';
  await until(() => evaluate(setup, 'document.querySelector("#allow-button") && !document.querySelector("#allow-button").disabled'));
  await evaluate(setup, `
-   document.querySelector("#approved-test-origins").value = ${JSON.stringify(lmsOrigin)};
+   document.querySelector("#approved-test-origins").value = ${JSON.stringify(fixtureOrigin)};
    document.querySelector("#allow-button").click();
  `);
  await until(() => evaluate(setup, 'document.querySelector("#setup-status").textContent.includes("approvals saved")'));
@@ -270,6 +245,25 @@ try {
   step = 'show a missing session token in the popup before capture';
   await expectNotice(learningPage, lesson, 'No backend token is saved', true);
   assert.equal(analysisCount, 0);
+ }
+ if (!live) {
+  step = 'preview the approved screenshot without a backend token or request';
+  await evaluate(setup, 'document.querySelector("#local-preview").click()');
+  await until(() => evaluate(setup, 'document.querySelector("#preview-status").textContent.startsWith("Preview is on")'));
+  await clickToolbar(learningPage, lesson);
+  const preview = await waitForPopup('!document.querySelector("#capture-preview").hidden');
+  assert.ok(await evaluate(preview.targetId, `(() => {
+   const image = document.querySelector("#capture-preview");
+   return image.naturalWidth > 0 && image.naturalHeight > 0 && image.src.startsWith("data:image/jpeg;base64,") &&
+    document.querySelector("#analysis-status").textContent.startsWith("Local JPEG");
+  })()`));
+  assert.equal(analysisCount, 0);
+  assert.deepEqual(await evaluate(worker.targetId, 'chrome.storage.session.get("pendingAnalysisResults")'), {});
+  await evaluate(preview.targetId, 'window.close()').catch(() => {});
+  await send('Target.closeTarget', { targetId: preview.targetId }).catch(() => {});
+  await until(async () => !(await getTargets()).some(t => t.targetId === preview.targetId));
+  await evaluate(setup, 'document.querySelector("#local-preview").click()');
+  await until(() => evaluate(setup, 'document.querySelector("#preview-status").textContent.startsWith("Preview is off")'));
  }
  step = 'authenticate through setup';
  await evaluate(setup, `
@@ -349,8 +343,8 @@ try {
  const countBrowserTabs = () => evaluate(worker.targetId, 'chrome.tabs.query({}).then(tabs => tabs.length)');
  const initialTabCount = await countBrowserTabs();
  const practicePages = live ? [lesson] : [
-  lesson, lmsOrigin + '/practice/arrays?topic=map', lmsOrigin + '/mod/page/view.php?id=57',
-  lmsOrigin + '/mod/page/view.php?id=57', lmsOrigin + '/practice/arrays?topic=reduce#example'
+  lesson, fixtureOrigin + '/practice/arrays?topic=map', fixtureOrigin + '/mod/page/view.php?id=57',
+  fixtureOrigin + '/mod/page/view.php?id=57', fixtureOrigin + '/practice/arrays?topic=reduce#example'
  ];
  for (const [index, url] of practicePages.entries()) {
   step = 'measure one-click analysis sample ' + (index + 1);
@@ -399,6 +393,34 @@ try {
   assert.deepEqual(states, ['success', 'success'], 'Provider result states');
   if (!live) assert.ok(await evaluate(popup.targetId,
    'Array.from(document.querySelectorAll(".ai-model-status")).every(status => status.textContent === "Mock result")'));
+  if (!live && index === 0) {
+   if (process.env.SNAPZIVEX_BENCH_SCREENSHOTS === '1') {
+    const directory = path.join(project, 'screenshots');
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(path.join(directory, 'synthetic-lesson.png'), Buffer.from(
+     (await send('Page.captureScreenshot', { format: 'png' }, lessonSession)).data, 'base64'
+    ));
+    const { sessionId } = await send('Target.attachToTarget', { targetId: popup.targetId, flatten: true });
+    writeFileSync(path.join(directory, 'mock-results.png'), Buffer.from(
+     (await send('Page.captureScreenshot', { format: 'png' }, sessionId)).data, 'base64'
+    ));
+    await send('Target.detachFromTarget', { sessionId });
+   }
+   const { sessionId } = await send('Target.attachToTarget', { targetId: popup.targetId, flatten: true });
+   const click = await send('Runtime.evaluate', {
+    expression: 'document.querySelector(".ai-copy").click()', userGesture: true
+   }, sessionId);
+   assert.equal(click.exceptionDetails, undefined);
+   await until(() => evaluate(popup.targetId, 'document.querySelector(".ai-copy-feedback").textContent === "Copied"'));
+   await send('Target.detachFromTarget', { sessionId });
+   assert.ok(await evaluate(popup.targetId, `(() => {
+    const response = document.querySelector(".ai-model-response");
+    response.textContent += "\\nReadable synthetic response.".repeat(100);
+    const scroller = document.scrollingElement;
+    scroller.scrollTop = 100;
+    return scroller.scrollTop > 0;
+   })()`));
+  }
   const elapsed = performance.now() - start;
   assert.equal(await countBrowserTabs(), initialTabCount);
   assert.equal(analysisCount, index + 1);
@@ -532,11 +554,11 @@ try {
 
  for (const [blocked, message, settings] of [
   [sensitive, 'editable fields or embedded content'],
-  [privateRoute, 'LMS section may contain private information'],
+  [privateRoute, 'section may contain private information'],
   [address + '/unapproved', 'origin is unapproved', true]
  ]) {
   step = 'check blocking for ' + new URL(blocked).pathname;
-  const sameOrigin = blocked.startsWith(lmsOrigin);
+  const sameOrigin = blocked.startsWith(fixtureOrigin);
   if (sameOrigin) await navigateLesson(blocked);
   const target = sameOrigin ? learningPage : await create(blocked);
   await expectNotice(target, blocked, message, settings);
@@ -547,7 +569,8 @@ try {
  console.log(JSON.stringify({ qualityOverride: comparisonQuality, measurements, requestBytes, requestTimings,
   approvedCaptures: analysisCount, automaticPopups: practicePages.length, manualPopupsAfterWorkerStop: Number(!live),
   unopenedResultsExpired: Number(!live), blockedPageNotices: 3, missingSessionTokenNotices: Number(!live),
-  orphanedPopupsRecovered: Number(!live), normalAnalysisOpenedTabs: 0 }));
+  orphanedPopupsRecovered: Number(!live), localPreviewsWithoutBackend: Number(!live),
+  popupCopyAndScrollingVerified: !live, normalAnalysisOpenedTabs: 0 }));
  step = 'measure card construction and motion';
  const cards = await create(prefix+'src/popup/popup.html?results=tab');
  await until(() => evaluate(cards, 'Boolean(document.querySelector(".theme-toggle"))'));
