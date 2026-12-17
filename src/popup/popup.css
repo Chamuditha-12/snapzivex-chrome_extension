@@ -46,6 +46,11 @@ body {
     font: inherit;
 }
 
+.capture-preview {
+    width: 100%;
+    height: auto;
+}
+
 .status-indicator {
     width: 7px;
     height: 7px;
