@@ -1,4 +1,5 @@
 import { AUTH_CONFIG } from "../config/auth-config.js";
+import { APP_CONFIG } from "../config/app-config.js";
 import { PRIVACY_CONFIG } from "../config/privacy-config.js";
 import { analyzeScreenshot } from "../services/ai-service.js";
 import { BackendRequestError } from "../services/api-client.js";
@@ -39,7 +40,9 @@ async function analyzeTab(tab, signal, requestId) {
     if (!isApprovedPage(consent, tab.url)) {
         return blocked("origin", "This origin is unapproved. Open an approved synthetic practice page or review your settings.", true);
     }
-    if (!await getAccessToken()) {
+    const key = APP_CONFIG.PREVIEW_MODE_KEY;
+    const previewOnly = (await chrome.storage.session.get(key))[key] === true;
+    if (!previewOnly && !await getAccessToken()) {
         return blocked("missingToken", "No backend token is saved for this Chrome session. Open settings to connect.", true);
     }
     const inspection = await inspectActiveTab(tab);
@@ -66,6 +69,9 @@ async function analyzeTab(tab, signal, requestId) {
         return blocked("consent", "Screenshot approval changed during capture. Review Snapzivex settings.", true);
     }
     recordStage(requestId, "SCREENSHOT_CAPTURED", captureStarted);
+    if (previewOnly) {
+        return openResultsPopup(tab, { screenshot }, signal, requestId);
+    }
 
     let results;
     try {
@@ -155,6 +161,10 @@ chrome.storage.local.onChanged.addListener(changes => {
 });
 
 chrome.storage.session.onChanged.addListener(changes => {
+    if (changes[APP_CONFIG.PREVIEW_MODE_KEY]) {
+        activeAnalysis?.controller.abort();
+        discardResults().catch(() => {});
+    }
     const change = changes[AUTH_CONFIG.STORAGE_KEY];
     if (!change?.oldValue || change.oldValue === change.newValue) return;
     activeAnalysis?.controller.abort();
