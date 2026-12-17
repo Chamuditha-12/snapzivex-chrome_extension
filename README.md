@@ -1,101 +1,125 @@
-
 # Snapzivex
 
 > One click. Multiple minds.
 
-![Version](https://img.shields.io/badge/version-0.1.0-blue)
-![Platform](https://img.shields.io/badge/platform-Chrome-green)
-![Manifest](https://img.shields.io/badge/manifest-V3-orange)
-![Status](https://img.shields.io/badge/status-in%20development-yellow)
+[![CI](https://github.com/Chamuditha-12/snapzivex-chrome_extension/actions/workflows/ci.yml/badge.svg)](https://github.com/Chamuditha-12/snapzivex-chrome_extension/actions/workflows/ci.yml)
 
-## Overview
+Snapzivex is a lightweight Chrome extension for comparing Claude and DeepSeek responses to screenshots of authorized practice pages. An explicit toolbar click captures the visible portion of the active tab. In analysis mode, a local backend sends requests to the configured providers concurrently and the extension displays each outcome in a compact Liquid Glass popup.
 
-Snapzivex is a lightweight Chrome extension designed to
-analyze browser screenshots using multiple AI models
-and display their responses in a unified popup interface.
+## Features
 
-## Planned Features
+- Origin-level screenshot approval and checks for editable fields, embedded content, and common private routes.
+- Local JPEG preview with dimensions and size. Preview works without a backend connection or AI credits.
+- Independent mock and live provider modes, with labeled mock results and per-provider failures.
+- Automatic popup opening and a toolbar fallback for pending results.
+- Scrollable, copyable responses and light, dark, and system themes.
 
-- One-click screenshot capture
-- Parallel AI processing
-- Multi-model response comparison
-- Compact toolbar popup
-- Light and dark themes
-- Multilingual support
-- Privacy-conscious screenshot processing
-- Configurable AI providers
-- Clear error and loading states
+## Screenshots
 
-## Technology Stack
+The popup below shows mock responses for a synthetic JavaScript practice page.
 
-- HTML5
-- CSS3
-- Vanilla JavaScript
-- Chrome Extension Manifest V3
-- Chrome Tabs API
-- Chrome Storage API
-- AI APIs
+![Snapzivex popup with Claude and DeepSeek mock responses](docs/images/mock-results.png)
 
-## Project Structure
+![Synthetic JavaScript lesson shown during screenshot verification](docs/images/synthetic-lesson.png)
+
+## Architecture and stack
 
 ```text
-snapzivex/
-├── manifest.json
-├── README.md
-├── .gitignore
-├── assets/
-│   └── icons/
-├── src/
-│   ├── popup/
-│   ├── background/
-│   ├── components/
-│   ├── services/
-│   ├── styles/
-│   └── utils/
-└── tests/
+Toolbar click → Manifest V3 worker → consent + active-document checks → JPEG
+  ├─ Preview mode → local popup
+  └─ Analysis mode → authenticated loopback Express API
+                       ├─ Claude Messages API or mock
+                       └─ DeepSeek Chat Completions API or mock
+                     → session result → toolbar popup
 ```
 
-## Local development
+The extension uses vanilla JavaScript, HTML, CSS, and Chrome's action, tabs, scripting, alarms, and storage APIs. The backend uses Node.js, Express, Helmet, Express Rate Limit, and the Anthropic and OpenAI JavaScript SDKs.
 
-1. Install the backend dependencies with `npm --prefix backend ci`.
-2. Configure the ignored `backend/.env` using `backend/.env.example` as a template and run `npm --prefix backend start`.
-3. Load this repository as an unpacked extension in `chrome://extensions`.
-4. In Snapzivex options, enter `https://ugvle.ucsc.cmb.ac.lk/` and approve screenshot sharing for that origin. Use the backend access token from `backend/.env` to connect. Existing per-page approvals require a one-time re-approval because origin approval covers more pages.
-5. On an authorized practice page, click the toolbar icon. The compact popup shows the results or the reason analysis stopped. If Chrome blocks automatic opening, click **OK** or **!** on the source tab within two minutes. Hover over **!** to read the error.
+| Path | Contents |
+| --- | --- |
+| `manifest.json`, `assets/` | Extension metadata and icons |
+| `src/` | Service worker, popup, setup, shared diagnostics, and UI components |
+| `backend/` | Authenticated API, validation, and provider adapters |
+| `tests/` | Automated checks, a synthetic practice server, and the Chrome integration benchmark |
+| `.github/workflows/ci.yml` | Push and pull-request checks |
 
-Origin approval covers all paths, query strings and fragments on the same scheme, host and port. HTTPS and HTTP loopback origins are eligible. Use only authorized dummy practice pages. Snapzivex blocks common private LMS routes, editable fields and embedded frames. An ordinary page can still display private text, so check the visible page before clicking.
+## Install and run
 
-Chrome keeps the backend token for the current browser session. If the popup reports a missing token after a Chrome restart or extension reload, click **Open Snapzivex settings** and connect again. The approved test origins are saved separately.
+Requirements are Chrome 127+, Node.js 24 LTS, and npm. The beta is installed as an unpacked extension. Analysis requires the backend from the same release. The extension ZIP contains the browser files and MIT license. Use the source checkout for the backend.
 
-For live analysis, put your authorized provider keys only in `backend/.env`. Set `AI_MOCK_MODE=false` and set any existing `CLAUDE_MOCK_MODE` and `DEEPSEEK_MOCK_MODE` entries to `false`. Use `CLAUDE_MODEL=claude-haiku-5-5` and `DEEPSEEK_MODEL=deepseek-flash` for screenshot analysis. Restart the backend to apply the settings. Set `AI_MOCK_MODE=true` to mock both providers.
+1. From the source root, install dependencies and create the local configuration. In PowerShell:
 
-Run `npm --prefix backend test` for automated checks and `node tests/benchmarks/screenshot-flow.mjs` for an isolated Chrome run. The browser test intercepts the LMS origin with synthetic pages and uses mock providers by default. Set `SNAPZIVEX_BENCH_LIVE=1` in the shell to send one synthetic page capture through the configured live providers.
+   ```powershell
+   npm --prefix backend ci
+   Copy-Item backend/.env.example backend/.env
+   node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+   ```
 
-Set `SNAPZIVEX_DEV_LOGS=1` in `backend/.env` and restart the backend to see its diagnostic records. In `chrome://extensions`, open Snapzivex's service worker inspector and enable **Verbose** in its Console. Inspect the open popup to see its render record. Match the same `requestId` across the three consoles. Each record includes a UTC timestamp, stage duration in milliseconds, PASS or FAIL, and the relevant source file. Provider records show mock or live mode, and failures include a safe message and HTTP status when available. Stage logs contain no request bodies, URLs, tokens, screenshots, or generated answers.
+   On macOS or Linux, use `cp backend/.env.example backend/.env`. Put the generated value in `BACKEND_ACCESS_TOKEN` in `backend/.env`, then run `npm --prefix backend start`. Keep the terminal open during analysis. Press Ctrl+C to stop the backend.
 
-For a manual smoke test, keep mock mode enabled and pin Snapzivex to the toolbar. Open an authorized synthetic practice page and click the icon once. The two cards should appear after processing and show **Mock result**. Close the popup, navigate to another approved practice page, and click again. Confirm that setup stays closed and the badge clears after the popup opens. If Chrome leaves an **OK** or **!** badge, click it to read the saved content. If a stale popup says the result expired, close it and click the toolbar again to start a fresh analysis.
+2. Open `chrome://extensions`, enable **Developer mode**, and choose **Load unpacked**. Select the extracted extension folder or the source root containing `manifest.json`. Pin Snapzivex to the toolbar.
+3. Start the synthetic site in a separate terminal with `node tests/practice-server.mjs`. Open `http://127.0.0.1:8080/lesson`.
+4. In Snapzivex options, approve `http://127.0.0.1:8080`. Enter the access token in **Backend connection** and click **Connect backend**. For local preview, the backend connection step can be skipped.
+5. Click the toolbar icon on the lesson page. In default mock mode, both cards should show **Mock result**. Click **Copy** on either card to copy its response. Dismiss the popup using Chrome's usual controls.
 
-## Privacy
+### Environment variables
 
-Screenshot processing requires informed user consent.
-Clicking the toolbar icon on an approved page requests capture and analysis. In live mode the local backend shares the screenshot with configured image-capable providers.
+| Variable | Default or meaning |
+| --- | --- |
+| `HOST`, `PORT` | `127.0.0.1`, `3000`. Use these for the packaged extension. |
+| `BACKEND_ACCESS_TOKEN` | Required 64-character hexadecimal token from the setup command |
+| `AI_MOCK_MODE` | Defaults to mock mode. Set to `false` to allow live providers. |
+| `CLAUDE_MOCK_MODE`, `DEEPSEEK_MOCK_MODE` | Set a provider switch to `true` to keep it mocked while the global switch is `false`. |
+| `CLAUDE_API_KEY`, `DEEPSEEK_API_KEY` | Required for each enabled live provider |
+| `CLAUDE_MODEL`, `DEEPSEEK_MODEL` | Screenshot defaults are `claude-haiku-5-5` and `deepseek-flash`. |
+| `DEEPSEEK_THINKING`, `DEEPSEEK_REASONING_EFFORT` | Default `enabled` and `high`. See provider docs for options. |
+| `SNAPZIVEX_DEV_LOGS` | Set to `1` for backend stage timings. Defaults to off. |
 
-API credentials must not be committed to the repository.
+### Mock and live analysis
 
-## Responsible Use
+Mock mode sends the screenshot to the local backend and returns labeled synthetic responses without contacting providers. For live mode, put authorized keys in the ignored `backend/.env`, set `AI_MOCK_MODE=false`, set the desired live provider switches to `false`, and restart the backend. Each live provider requires account access and sufficient credit. A failed provider can appear alongside a successful response from the other provider.
 
-Snapzivex is intended for research, programming,
-accessibility, practice exercises and permitted learning
-activities. AI-generated responses may contain errors.
+The extension captures JPEG. The backend also accepts inline PNG for API clients. Model capabilities and IDs are documented by [Claude](https://platform.claude.com/docs/en/models/overview) and [DeepSeek](https://api-docs.deepseek.com/guides/vision/).
 
-## Development Status
+### Local screenshot verification
 
-Currently under active development.
+1. In extension options, approve your synthetic origin and turn on **Local screenshot preview**.
+2. Open the lesson in the active tab and click the toolbar icon. The popup should show the visible area, JPEG dimensions, and JPEG file size in KiB. The image should be readable.
+3. Dismiss the popup. Try another path on the same origin to verify approval is reused. Try `http://127.0.0.1:8080/sensitive` to verify the editable-field block.
+4. Turn preview off before resuming analysis.
 
-## Contributing
+## Testing
 
-Contributions, suggestions and bug reports are welcome.
+```text
+npm --prefix backend test
+npm --prefix backend audit
+node tests/benchmarks/screenshot-flow.mjs
+```
+
+The browser command uses a disposable Chrome profile, reserved test URLs fulfilled by local fixtures, and mock providers by default. Set `SNAPZIVEX_CHROME_BINARY` to an alternate local Chrome executable if necessary. Set `SNAPZIVEX_BENCH_SCREENSHOTS=1` to save the two synthetic documentation screenshots to the ignored `screenshots/` directory. Only set `SNAPZIVEX_BENCH_LIVE=1` when both accounts are authorized for a paid synthetic screenshot request and have sufficient credit.
+
+For backend diagnostics, set `SNAPZIVEX_DEV_LOGS=1` and restart the backend. Enable **Verbose** in Chrome's worker and popup consoles. Match records by request ID to compare stage timings. The logs omit screenshots, keys, URLs, and results.
+
+## Troubleshooting and beta limits
+
+| Symptom | Resolution |
+| --- | --- |
+| The backend reports port 3000 is occupied | Stop the other process only if you control it. Restart Snapzivex on the packaged extension's configured loopback address. |
+| Backend authorization fails | Re-enter the generated token in options. Chrome clears it when the extension reloads or the session ends. |
+| The popup does not open automatically | Click the **OK** or **!** badge on the original tab within two minutes. If the result has expired, dismiss the notice and click again. |
+| The page is blocked | Use a visible HTML page on an approved HTTPS or HTTP loopback origin, with plain synthetic content. |
+| The screenshot is too large | Reduce the Chrome window size. The extension caps the data URL at 5 MiB and the API caps JSON at 6 MiB. |
+| A provider fails or times out | Review its card, model, credential, balance, and service availability. The server gives providers a 20-second deadline. |
+| Rate limited | Wait a minute. The API permits ten requests per minute per client IP, including health checks. |
+
+Only the visible viewport is captured. Results are session-only and unopened results expire. This is a local beta. Live calls and account billing need separate verification on the operator's accounts. AI responses can be inaccurate.
+
+## Privacy and responsible use
+
+Approve only test origins you are authorized to use and review the visible tab before each click. Origin approval applies across all paths, queries, and fragments on the same scheme, host, and port. Keep personal information, credentials, confidential material, and restricted assessments out of captures. Details are in [PRIVACY.md](PRIVACY.md).
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development, [SECURITY.md](SECURITY.md) for reporting, and [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## License
 
-License information will be added before public release.
+[MIT](LICENSE).
