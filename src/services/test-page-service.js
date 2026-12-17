@@ -4,9 +4,8 @@ function inspectPage(expectedUrl) {
         return "changed";
     }
     if (document.contentType !== "text/html") return "unsupported";
-    // The LMS shares its origin with account pages and student records.
-    if (location.origin === "https://ugvle.ucsc.cmb.ac.lk" &&
-        /^\/+(?:admin|auth|grade|login|message|report|user|userpix|mod\/attendance|mod\/assign)(?:\/|$)/i
+    // Common private routes can share an origin with approved practice pages.
+    if (/^\/+(?:admin|auth|grade|login|message|report|user|userpix|mod\/attendance|mod\/assign)(?:\/|$)/i
             .test(decodeURIComponent(location.pathname))) {
         return "private";
     }
@@ -20,7 +19,7 @@ function inspectPage(expectedUrl) {
 const blockedMessages = {
     changed: "The practice page moved or is no longer visible. Return to it and try again.",
     unsupported: "Open an HTML practice page. PDF and other document viewers are blocked.",
-    private: "This LMS section may contain private information. Open a synthetic practice page.",
+    private: "This section may contain private information. Open a synthetic practice page.",
     sensitive: "This page has editable fields or embedded content. Open a plain synthetic practice page."
 };
 
