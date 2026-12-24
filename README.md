@@ -1,4 +1,5 @@
 # Snapzivex
+[![Release](https://img.shields.io/badge/Release-v0.1.0--beta.1-blue)](https://github.com/Chamuditha-12/snapzivex-chrome_extension/releases/tag/v0.1.0-beta.1)
 
 > One click. Multiple minds.
 
